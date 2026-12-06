@@ -190,7 +190,8 @@ def test_pytagshield_mapping_uses_documented_shape():
     assert isinstance(mapped["timestamp"], int)
     assert mapped["consent"] == {"analytics": True}
     assert mapped["properties"] == {"currency": "EUR"}
-    assert "event_id" not in mapped
+    # Kept end to end: PyTagShield uses it as its id and PyCustomerHub's messageId.
+    assert mapped["event_id"] == event["event_id"]
 
 
 def test_mapped_event_is_accepted_by_pytagshield_when_available():
@@ -284,6 +285,14 @@ def test_pytagshield_unexpected_status_fails_closed():
     assert result.forwarded is False
     assert result.status == "rejected"
     assert result.error == "PyTagShield returned an unexpected ingest status"
+
+
+def test_pytagshield_unrouted_is_not_forwarded_and_not_transient():
+    with _pytagshield_response({"status": "unrouted", "event_id": "e"}) as client:
+        result = client.forward(_event())
+    assert result.forwarded is False
+    assert result.transient is False
+    assert result.status == "unrouted"
 
 
 def test_pytagshield_backpressure_is_transient():

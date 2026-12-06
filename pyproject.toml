@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "pytagmanager"
-version = "0.6.0"
+version = "0.6.1"
 description = "Debugging and implementation intelligence for Google Tag Manager: inspect containers, diagnose runtime tracking, audit consent and script performance, and generate reviewable fixes"
 readme = "README.md"
 requires-python = ">=3.10"

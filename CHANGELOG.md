@@ -12,6 +12,15 @@ file is a release-oriented complement to it, not a duplicate.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-07
+
+### Fixed
+- The PyTagShield forwarder now sends the canonical `event_id`, which
+  PyTagShield 0.4+ keeps as its own id and passes to PyCustomerHub as
+  `messageId`, so one event dedupes on every hop.
+- PyTagShield's `unrouted` status (no route matched) is reported as not
+  forwarded and not transient, instead of "unexpected ingest status".
+
 ### Changed
 - Enforced a 70% Python coverage floor in CI (verified baseline: 78%).
 - Added line/branch coverage measurement (`pytest-cov`) to CI.

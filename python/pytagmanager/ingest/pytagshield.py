@@ -110,8 +110,9 @@ def validate_pytagshield_url(value: str, *, allow_private_networks: bool = False
 def to_pytagshield_event(event: Mapping[str, Any]) -> dict[str, Any]:
     """Map the canonical v1 event to PyTagShield's documented ingest shape.
 
-    PyTagShield 0.2.0 accepts ``event``, ``distinct_id``, ``timestamp`` (Unix
-    milliseconds), ``properties``, and a boolean consent map. Client-provided
+    PyTagShield accepts ``event_id`` (UUID, kept end to end), ``event``,
+    ``distinct_id``, ``timestamp`` (Unix milliseconds), ``properties``, and a
+    boolean consent map. Client-provided
     consent is forwarded as input only; PyTagShield still applies its own
     server policy and defaults to deny.
     """
@@ -127,11 +128,16 @@ def to_pytagshield_event(event: Mapping[str, Any]) -> dict[str, Any]:
         # The event id is stable across retries of the same logical event.
         distinct_id = f"anon:{event.get('event_id') or 'unknown'}"
     payload: dict[str, Any] = {
+        # PyTagShield keeps a UUID event_id as its own id and passes it on as
+        # PyCustomerHub's messageId, so one logical event dedupes on every hop.
+        "event_id": str(event["event_id"]) if event.get("event_id") else None,
         "event": event["event_name"],
         "distinct_id": distinct_id,
         "timestamp": int(parsed.timestamp() * 1000),
         "properties": dict(event.get("properties") or {}),
     }
+    if payload["event_id"] is None:
+        del payload["event_id"]
     consent = event.get("consent")
     if isinstance(consent, Mapping) and isinstance(consent.get("purposes"), Mapping):
         payload["consent"] = {
@@ -246,7 +252,9 @@ class PyTagShieldClient:
                 error="PyTagShield returned a non-object response",
             )
         status = document.get("status")
-        if status not in {"accepted", "partially_accepted", "backpressure", "rejected"}:
+        # "unrouted": PyTagShield took the event but no route matched, so it
+        # went nowhere. Not forwarded, not transient: a configuration gap.
+        if status not in {"accepted", "partially_accepted", "backpressure", "rejected", "unrouted"}:
             return ForwardResult(
                 forwarded=False,
                 http_status=http_status,

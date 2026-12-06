@@ -20,7 +20,7 @@ When something breaks, you get a specific finding with evidence, a confidence le
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 [![Downloads](https://img.shields.io/pypi/dm/pytagmanager)](https://pypi.org/project/pytagmanager/)
 
-> **Status:** v0.6.0, actively developed and solo-maintained. The PyPI wheel is macOS arm64 only; other platforms build from source and need a Rust toolchain. The published test suite is 23 Rust tests + 737 Python tests, including real headless-Chromium runs. See [Limitations](#limitations) before relying on it in production.
+> **Status:** v0.6.1, actively developed and solo-maintained. The PyPI wheel is macOS arm64 only; other platforms build from source and need a Rust toolchain. The published test suite is 23 Rust tests + 737 Python tests, including real headless-Chromium runs. See [Limitations](#limitations) before relying on it in production.
 
 ## Why this exists
 
@@ -263,7 +263,7 @@ Evidence, boundaries and next steps: [`ECOSYSTEM_INTEGRATION.md`](ECOSYSTEM_INTE
 
 Part of the Mullassery open-source family — PyTagManager sits at the tagging/implementation end of the customer-data stack:
 
-- [PyTagShield](../PyTagShield) — consent-aware, privacy-minimizing server-side event pipeline; can consume PyTagManager's managed revisions as startup config
+- [PyTagShield](../PyTagShield) — consent-aware, privacy-minimizing server-side event pipeline; can consume PyTagManager's managed revisions as startup config. The ingest forwarder sends each event's UUID `event_id` and `x-correlation-id`; PyTagShield keeps both and passes them on to PyCustomerHub, and a PyTagShield `unrouted` status (no route matched) is surfaced as not forwarded
 - [ClusterAudienceKit](../ClusterAudienceKit) — customer segmentation and audience intelligence
 - [PyReverseETL](../PyReverseETL) — quality-validated reverse ETL / data activation
 - [PyCustomerHub](../PyCustomerHub) — event-driven customer data and engagement platform
