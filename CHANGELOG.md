@@ -12,6 +12,16 @@ file is a release-oriented complement to it, not a duplicate.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-07
+
+### Added
+- `ConsentTagAuditor` (`pytagmanager.cmp`): maps observed requests to tag,
+  vendor and purpose, and checks them against the session's `consent.v1`
+  record. Reports tags fired against consent, without known consent, without
+  a record, with an undeclared purpose, or unmapped.
+- `cmp audit --consent-record/--tag-map`, and `cmp tags REPORT.json` to
+  re-check a saved audit (exits 1 on a high-severity finding).
+
 ## [0.6.1] - 2026-12-07
 
 ### Fixed

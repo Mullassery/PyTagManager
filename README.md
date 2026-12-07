@@ -104,7 +104,7 @@ pytagmanager gtm-plan --generated gtm.json --container GTM-XXXXXXX --credentials
 | **Data dictionary** | `dictionary` | Which dataLayer fields, cookies, and storage keys exist, where, and how did they drift? |
 | **Tag execution** | `scan-tags`, `--tag-graph`, `--detect-duplicate-tags`, `--detect-server-side-tagging` | Which vendors are present, what is duplicated, and what is inferred vs. observed? |
 | **Performance** | `perf`, `lighthouse`, `lighthouse-ci` | What do LCP/TBT/INP look like, and what happens when one script is blocked? |
-| **Consent** | `cmp audit` | What does the CMP expose, what fired before/after choice, and does it persist? |
+| **Consent** | `cmp audit`, `cmp tags` | What does the CMP expose, what fired before/after choice, does it persist, and did any tag fire against the recorded consent? |
 | **Implementation** | `crawl --export`, `diff`, `--render` | What should be tagged, and what changed between crawls? |
 | **Operations** | `container`, `config`, `environment`, `cdn`, `serve-ingest` | How is tag configuration versioned, reviewed, published, and collected? |
 | **Ecosystem contract** | `squid manifest`, `squid findings` | What exact Squid custom-object schema and write plan should consume PyTagManager findings? |
@@ -157,6 +157,27 @@ The differentiator is isolation: block one script — or a class such as `ads`/`
 `cmp audit` detects CMP signatures, reads documented consent state, records pre/post-choice analytics and advertising requests, and checks reload persistence. Cookiebot categories are normalized; Didomi purpose/vendor IDs and OneTrust active group IDs are retained as vendor state without inventing a category mapping. It normalizes documented TCF v2 and GPP signals without serializing raw TC/GPP strings, and supports data-only custom adapters.
 
 It is read-only by default. It never treats a banner as proof of enforcement, never produces a compliance verdict, and only clicks a consent choice when you pass both `--consent-action` and `--authorize-consent-interaction` in an environment you control.
+
+#### Tags against a consent record
+
+Give `cmp audit` the `consent.v1` record your CMP holds for the session you are testing (the stack's shared consent contract, from pyconsent), and every observed request is checked against it per purpose and vendor:
+
+```bash
+pytagmanager cmp audit https://shop.test/ --consent-record persona-denied-ads.json --tag-map tags.json
+pytagmanager cmp tags saved-audit.json --consent-record persona-denied-ads.json   # re-check a saved JSON report; exits 1 on a high finding
+```
+
+Requests are attributed to a vendor and purpose by built-in endpoint rules (Google, Meta, TikTok, LinkedIn, Microsoft, Hotjar, Segment and others), or by your own declarations in `tags.json`: `{"tags": [{"tag": "ga4", "vendor": "google", "purposes": ["analytics"], "hosts": ["google-analytics.com"]}]}`.
+
+| Finding | When |
+| --- | --- |
+| `consent.tag_fired_against_consent` (high) | The record denies the purpose or the vendor, or is withdrawn |
+| `consent.tag_fired_without_known_consent` (medium) | The record does not cover the purpose or vendor, or is expired or invalidated. Unknown consent is not permission |
+| `consent.tag_fired_without_record` (info) | Consent-based tags fired and no record was given |
+| `consent.tag_purpose_mismatch` (medium) | A declared tag reached an endpoint that serves an undeclared purpose |
+| `consent.tag_unmapped` (info) | A tracking request no rule or declaration covers |
+
+`essential` and `transactional` purposes are not checked against the record. PyTagManager only observes: blocking is PyTagShield's job. Findings never include the record's subject id.
 
 ## Evidence, not confident guesses
 

@@ -3052,6 +3052,20 @@ def cmp() -> None:
 )
 @click.option("--max-network-events", default=500, show_default=True, type=click.IntRange(1, 5000))
 @click.option(
+    "--consent-record",
+    "consent_record_path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="consent.v1 record the CMP holds for this session; tags are checked against it.",
+)
+@click.option(
+    "--tag-map",
+    "tag_map_path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help='JSON tag declarations: {"tags": [{"tag", "vendor", "purposes", "hosts"}]}.',
+)
+@click.option(
     "--format",
     "output_format",
     type=click.Choice(["text", "json"]),
@@ -3078,6 +3092,8 @@ def cmp_audit(
     selector_timeout_ms,
     reload_after_consent,
     max_network_events,
+    consent_record_path,
+    tag_map_path,
     output_format,
     output_path,
 ):
@@ -3100,6 +3116,7 @@ def cmp_audit(
         extra_adapters = load_adapter_files(adapter_files) if adapter_files else ()
     except AdapterFileError as exc:
         raise click.UsageError(str(exc)) from exc
+    auditor = _consent_tag_auditor(consent_record_path, tag_map_path)
 
     options = CmpAuditOptions(
         headless=headless,
@@ -3123,6 +3140,9 @@ def cmp_audit(
     except Exception as exc:
         raise click.ClickException(str(exc)) from exc
 
+    if auditor is not None:
+        report = _with_tag_findings(report, auditor)
+
     if output_format == "json":
         text = json.dumps(report.to_dict(), indent=2, sort_keys=True, ensure_ascii=False)
     else:
@@ -3132,6 +3152,86 @@ def cmp_audit(
         click.echo(f"Wrote CMP audit report to {output_path}")
     else:
         click.echo(text)
+
+
+def _consent_tag_auditor(record_path, tag_map_path):
+    if record_path is None and tag_map_path is None:
+        return None
+    from pytagmanager.cmp import ConsentTagAuditor, load_tag_map
+
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8")) if record_path else None
+        tags = load_tag_map(tag_map_path) if tag_map_path else ()
+        return ConsentTagAuditor(record, tags=tags)
+    except (OSError, ValueError) as exc:
+        raise click.UsageError(str(exc)) from exc
+
+
+def _with_tag_findings(report, auditor):
+    import dataclasses
+
+    from pytagmanager.cmp.models import dedupe_findings
+
+    extra = auditor.audit(report.requests, url=report.url)
+    return dataclasses.replace(report, findings=dedupe_findings(tuple(report.findings) + extra))
+
+
+@cmp.command("tags")
+@click.argument("report_path", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option(
+    "--consent-record",
+    "consent_record_path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="consent.v1 record the CMP held for the audited session.",
+)
+@click.option(
+    "--tag-map",
+    "tag_map_path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help='JSON tag declarations: {"tags": [{"tag", "vendor", "purposes", "hosts"}]}.',
+)
+@click.option(
+    "--format",
+    "output_format",
+    type=click.Choice(["text", "json"]),
+    default="text",
+    show_default=True,
+)
+def cmp_tags(report_path, consent_record_path, tag_map_path, output_format):
+    """Check the tags in a saved `cmp audit --format json` report against consent.
+
+    Maps each observed request to its tag, vendor and purposes and reports
+    requests that the session's consent.v1 record does not permit. Evidence
+    for review, not a legal determination. Exits 1 when a high-severity
+    finding is reported.
+    """
+    from pytagmanager.cmp import ConsentTagAuditor, requests_from_report
+
+    try:
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        requests = requests_from_report(report)
+    except (OSError, ValueError) as exc:
+        raise click.UsageError(f"cannot read report: {exc}") from exc
+    auditor = _consent_tag_auditor(consent_record_path, tag_map_path) or ConsentTagAuditor()
+    findings = auditor.audit(requests, url=str(report.get("url", "")))
+    if output_format == "json":
+        click.echo(
+            json.dumps(
+                {"findings": [f.to_dict() for f in findings], "request_count": len(requests)},
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    else:
+        if not findings:
+            click.echo(f"No consent findings for {len(requests)} request(s).")
+        for finding in findings:
+            click.echo(f"[{finding.severity}] {finding.rule_id}: {finding.title}")
+            click.echo(f"    {finding.message}")
+    if any(f.severity in ("critical", "high") for f in findings):
+        raise SystemExit(1)
 
 
 @main.group()
