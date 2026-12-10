@@ -1,7 +1,7 @@
 # Security Vulnerability Audit - PyTagManager
 
 **Audit Date:** 2026-10-27
-**Repository:** /Users/georgimullassery/Desktop/Projects/PyTagManager
+**Repository:** https://github.com/Mullassery/PyTagManager
 **Total Findings:** 326
 
 ## Summary

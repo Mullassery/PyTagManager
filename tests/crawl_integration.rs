@@ -1,11 +1,11 @@
 //! End-to-end integration tests for `crawler::orchestrator::crawl_with_config`
-//! (the real crawl loop built on Mudfish's `HttpFetcher`/`Frontier`/
+//! (the real crawl loop built on MudFish's `HttpFetcher`/`Frontier`/
 //! `RobotsManager`/`PolitenessManager`, plus this crate's own sitemap
 //! seeding and `SemanticGraph` building) driven against a local mock HTTP
 //! server.
 //!
 //! These pass `allow_private_networks: true` -- the mock server runs on
-//! loopback, which Mudfish's SSRF guard (correctly) blocks by default. See
+//! loopback, which MudFish's SSRF guard (correctly) blocks by default. See
 //! `crawler::orchestrator::crawl_with_config`'s doc comment for why this
 //! injection point exists and why it's safe (no real/CLI/Python entry
 //! point can reach it).
@@ -395,7 +395,7 @@ async fn max_pages_caps_exactly_when_more_pages_are_reachable() {
 async fn ssrf_guard_blocks_start_url_when_private_networks_are_not_allowed() {
     // Unlike every other test in this file, this one builds its config via
     // `build_config` with the real (non-test) `allow_private_networks:
-    // false` default, to prove Mudfish's SSRF guard is effective at the
+    // false` default, to prove MudFish's SSRF guard is effective at the
     // full crawl-loop level, not just inside `HttpFetcher::fetch` in
     // isolation. A blocked/failed fetch of the seed URL itself still
     // returns an empty page list rather than a propagated error (the

@@ -390,7 +390,7 @@ back to the collector:
 - RFC 3339 timestamp -> Unix milliseconds
 - `properties` -> `properties`
 - `consent.purposes` -> `consent`
-- event id, correlation id and session id -> PytagManager diagnostic headers
+- event id, correlation id and session id -> PyTagManager diagnostic headers
 
 Response status handling is fail-closed: `accepted` and `partially_accepted`
 count as forwarded, `rejected` does not, `backpressure` is transient, and an

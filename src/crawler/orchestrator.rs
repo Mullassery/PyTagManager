@@ -152,7 +152,7 @@ impl Page {
     }
 }
 
-/// `rate_limit_per_sec` and `headers` configure the underlying Mudfish
+/// `rate_limit_per_sec` and `headers` configure the underlying MudFish
 /// `HttpFetcher` this builds -- rate limiting so crawling a production site
 /// you don't control doesn't trip a WAF, and custom headers so
 /// authenticated pages (behind a login cookie, a staging basic-auth
@@ -196,8 +196,8 @@ pub fn build_config(
         .unwrap_or(Duration::ZERO);
     // `TrailingSlashPolicy::Remove` matches this crawler's own pre-Mudfish
     // dedup behavior (`/about` and `/about/` were always treated as the
-    // same page) -- Mudfish's own default is `Preserve`, which is correct
-    // for Mudfish's own generic use case but would be a silent behavior
+    // same page) -- MudFish's own default is `Preserve`, which is correct
+    // for MudFish's own generic use case but would be a silent behavior
     // change here.
     let normalization = NormalizationOptions {
         trailing_slash: TrailingSlashPolicy::Remove,
@@ -234,11 +234,11 @@ pub fn build_config(
 /// correctly refuse to fetch.
 ///
 /// Fetch/politeness/robots.txt/frontier dedup/circuit-breaking are all
-/// delegated to Mudfish (`mudfish_fetch`/`mudfish_frontier`) -- this
+/// delegated to MudFish (`mudfish_fetch`/`mudfish_frontier`) -- this
 /// function's own responsibility is narrower than the old pre-Mudfish
-/// orchestrator's was: sitemap seeding (Mudfish has no sitemap support),
+/// orchestrator's was: sitemap seeding (MudFish has no sitemap support),
 /// building this crate's own `SemanticGraph` from each fetched page's
-/// body (Mudfish's fetcher returns the raw body; its own engine discards
+/// body (MudFish's fetcher returns the raw body; its own engine discards
 /// it after extracting links/metadata, which isn't enough for a DOM
 /// graph), and the browser-escalation decision itself.
 pub async fn crawl_with_config(
@@ -507,7 +507,7 @@ fn read_scope_host(lock: &RwLock<String>) -> String {
 
 /// Seeds the frontier with every URL listed in `start_sitemap_url` (and any
 /// sitemap index it points to), at depth 0 -- same treatment as the seed
-/// URL itself. Mudfish has no sitemap support of its own, so this stays
+/// URL itself. MudFish has no sitemap support of its own, so this stays
 /// entirely PyTagManager-side.
 async fn seed_from_sitemap(fetcher: &HttpFetcher, start_sitemap_url: &str, frontier: &Frontier) {
     const MAX_SITEMAP_DEPTH: u8 = 3;

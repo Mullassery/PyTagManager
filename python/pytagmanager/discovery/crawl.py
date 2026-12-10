@@ -21,7 +21,7 @@ def crawl_site(
     page was rendered -- captured network requests/cookies) per visited
     page. Thin wrapper over the Rust extension -- all crawl logic
     (frontier, robots.txt, sitemap, fetching, DOM parsing, circuit
-    breaking, browser escalation) lives in Rust, built on Mudfish's
+    breaking, browser escalation) lives in Rust, built on MudFish's
     crawling engine.
 
     `rate_limit` (requests/second) is unset by default, matching prior
@@ -35,7 +35,7 @@ def crawl_site(
       behavior exactly.
     - `"auto"`: render only pages whose static HTML looks like a
       near-empty client-rendered shell (a cheap heuristic -- see
-      Mudfish's `static_html_looks_js_dependent`), so a lightweight tag
+      MudFish's `static_html_looks_js_dependent`), so a lightweight tag
       manager or SPA whose real content needs JS doesn't crawl as an
       empty page.
     - `"always"`: render every HTML page.

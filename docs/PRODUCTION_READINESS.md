@@ -1,6 +1,6 @@
 # Production Readiness Assessment: PyTagManager
 
-**Repository:** /Users/georgimullassery/Desktop/Projects/PyTagManager
+**Repository:** https://github.com/Mullassery/PyTagManager
 **Assessment Date:** 2026-10-27T06:21:19Z
 **Assessment Type:** Read-only audit (no source code modifications)
 

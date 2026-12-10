@@ -119,7 +119,7 @@ def _parse_headers(raw_headers: tuple[str, ...]) -> list[tuple[str, str]]:
     type=click.Choice(["off", "auto", "always"]),
     default="off",
     show_default=True,
-    help="Lighter-weight per-page rendering built into the crawl itself (via Mudfish's browser "
+    help="Lighter-weight per-page rendering built into the crawl itself (via MudFish's browser "
     "engine): 'auto' renders only pages that look like a near-empty client-rendered shell; "
     "'always' renders every HTML page. Ignored if --render is also given.",
 )
