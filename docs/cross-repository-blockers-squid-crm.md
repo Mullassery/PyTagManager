@@ -11,7 +11,7 @@ Reference pin: `twentyhq/twenty@08a0e5f1ee2e7db7c1e6ef3aeec9bcef731f4e98`
 ## 1. The blocker
 
 **Status:** PARTIAL — PyTagManager has defined a versioned findings schema and
-write plan. Squid has not accepted the metadata contract, and no live write was
+write plan. Squid-CRM has not accepted the metadata contract, and no live write was
 run. Generic custom objects can store findings, but this is not yet an
 integration.
 
@@ -20,7 +20,7 @@ integration.
 | Aspect | PyTagManager (findings output) | Squid-CRM (destination) |
 |--------|-------------------------------|-------------------------|
 | Output | Tag findings, GTM diagnosis results, consent audits | Custom-object REST `/rest/{object}`, generic JSON GraphQL CRUD |
-| Schema | `pytagmanager.squid.tag-finding.v1` (`tagManagerFinding` records) | Custom-object metadata (object + field definitions) |
+| Schema | `pytagmanager.squid_crm.tag-finding.v1` (`tagManagerFinding` records) | Custom-object metadata (object + field definitions) |
 | Activation path | Proposed lookup + `/rest/tagManagerFindings/upsert` plan; no HTTP client | Materialized physical tables + scalar/relation columns from metadata |
 | Batch | Single findings records | Custom-object batch upsert (`/rest/{object}/upsert`) |
 | Relationship | Findings reference tags/containers | Relation fields (MANY_TO_ONE) create UUID columns + reverse ONE_TO_MANY |
@@ -31,17 +31,17 @@ integration.
 1. **Findings schema.** `tagManagerFinding` v1 with stable `findingId`, rule/root
    cause, severity, confidence, message, recommendation, optional page/selector/
    tag/container context, source and schema version. See
-   `schemas/squid/v1/tag-finding.schema.json`.
+   `schemas/squid-crm/v1/tag-finding.schema.json`.
 2. **Custom-object metadata.** Object/field manifest emitted by
-   `pytagmanager squid manifest`, including Squid field types, uniqueness and
+   `pytagmanager squid-crm manifest`, including Squid-CRM field types, uniqueness and
    searchability.
-3. **Batch/upsert.** `pytagmanager squid findings` emits records plus a two-phase
+3. **Batch/upsert.** `pytagmanager squid-crm findings` emits records plus a two-phase
    `findingId` lookup and `/rest/tagManagerFindings/upsert` plan, with a
    deterministic `Idempotency-Key` based on the canonical batch body.
 4. **Safety.** Raw diagnostic details, dataLayer payloads, query strings and PII
    are not copied into records.
 
-## 4. What remains (Squid side)
+## 4. What remains (Squid-CRM side)
 
 1. Accept or amend the object/field metadata contract.
 2. Confirm the `findingId` uniqueness and REST filter behavior on a live/test
@@ -53,14 +53,14 @@ integration.
 ## 5. Evidence
 
 **PyTagManager:**
-- `python/pytagmanager/squid/findings.py`: manifest, record mapping, validation,
+- `python/pytagmanager/squid_crm/findings.py`: manifest, record mapping, validation,
   stable finding identity and write plan.
-- `pytagmanager squid manifest` / `pytagmanager squid findings` CLI.
-- `schemas/squid/v1/tag-finding.schema.json` and
-  `docs/examples/squid-findings-plan.json`.
-- `tests/python/test_squid_findings.py` (9 tests, no live Squid call).
-- `docs/SQUID_FINDINGS.md` documents the contract and its limitations.
-- No Squid metadata was created; no live write was run.
+- `pytagmanager squid-crm manifest` / `pytagmanager squid-crm findings` CLI.
+- `schemas/squid-crm/v1/tag-finding.schema.json` and
+  `docs/examples/squid-crm-findings-plan.json`.
+- `tests/python/test_squid_crm_findings.py` (9 tests, no live Squid-CRM call).
+- `docs/SQUID_CRM_FINDINGS.md` documents the contract and its limitations.
+- No Squid-CRM metadata was created; no live write was run.
 
 **Squid-CRM:**
 - Custom-object metadata writes create physical tables, scalar/relation columns,
@@ -70,15 +70,15 @@ integration.
 ## 6. Owner of next move
 
 **Squid-CRM** must accept or amend the proposed metadata contract and run the
-live write test. **PyTagManager** owns the schema and can revise it if Squid
+live write test. **PyTagManager** owns the schema and can revise it if Squid-CRM
 requires different field names/types or a stricter idempotency strategy.
 
 ## 7. Related blockers
 
-- **PyTagShield + Squid:** consent decision contract — PyTagManager findings do
+- **PyTagShield + Squid-CRM:** consent decision contract — PyTagManager findings do
   not encode consent decisions; PyTagShield remains the authority.
-- **PyReverseETL + Squid:** activation payload + idempotency header — if
-  findings flow through PyReverseETL to Squid, this blocker must be resolved
+- **PyReverseETL + Squid-CRM:** activation payload + idempotency header — if
+  findings flow through PyReverseETL to Squid-CRM, this blocker must be resolved
   first.
-- **PyCustomerHub + Squid:** shared event-schema contract — PyTagManager →
+- **PyCustomerHub + Squid-CRM:** shared event-schema contract — PyTagManager →
   PyCustomerHub ingestion also needs an explicit mapping (separate concern).

@@ -2924,12 +2924,12 @@ def serve_ingest(
         click.echo("Stopped.")
 
 
-@main.group()
-def squid() -> None:
+@main.group("squid-crm")
+def squid_crm() -> None:
     """Emit the proposed Squid-CRM findings contract and write plan."""
 
 
-@squid.command("manifest")
+@squid_crm.command("manifest")
 @click.option(
     "-o",
     "--output",
@@ -2937,20 +2937,20 @@ def squid() -> None:
     type=click.Path(dir_okay=False, path_type=Path),
     default=None,
 )
-def squid_manifest(output_path):
+def squid_crm_manifest(output_path):
     """Print the versioned tagManagerFinding object/field manifest."""
-    from pytagmanager.squid import build_finding_manifest
+    from pytagmanager.squid_crm import build_finding_manifest
 
     text = json.dumps(build_finding_manifest(), indent=2, sort_keys=True, ensure_ascii=False)
     if output_path:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(text + "\n", encoding="utf-8")
-        click.echo(f"Wrote Squid finding manifest to {output_path}")
+        click.echo(f"Wrote Squid-CRM finding manifest to {output_path}")
     else:
         click.echo(text)
 
 
-@squid.command("findings")
+@squid_crm.command("findings")
 @click.option(
     "--input",
     "input_path",
@@ -2961,7 +2961,7 @@ def squid_manifest(output_path):
 @click.option(
     "--workspace-id",
     default=None,
-    help="Optional Squid workspace UUID for the plan metadata.",
+    help="Optional Squid-CRM workspace UUID for the plan metadata.",
 )
 @click.option(
     "-o",
@@ -2970,12 +2970,12 @@ def squid_manifest(output_path):
     type=click.Path(dir_okay=False, path_type=Path),
     default=None,
 )
-def squid_findings(input_path, workspace_id, output_path):
-    """Map a diagnose JSON report to Squid finding records and a write plan.
+def squid_crm_findings(input_path, workspace_id, output_path):
+    """Map a diagnose JSON report to Squid-CRM finding records and a write plan.
 
-    This emits data only. It does not call Squid, create metadata or write records.
+    This emits data only. It does not call Squid-CRM, create metadata or write records.
     """
-    from pytagmanager.squid import SquidContractError, build_findings_plan
+    from pytagmanager.squid_crm import SquidContractError, build_findings_plan
 
     try:
         report = json.loads(input_path.read_text(encoding="utf-8"))
@@ -2986,9 +2986,15 @@ def squid_findings(input_path, workspace_id, output_path):
     if output_path:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(text + "\n", encoding="utf-8")
-        click.echo(f"Wrote Squid finding plan to {output_path}")
+        click.echo(f"Wrote Squid-CRM finding plan to {output_path}")
     else:
         click.echo(text)
+
+
+# Deprecated spelling, kept so existing scripts keep working; hidden from --help.
+main.add_command(
+    click.Group("squid", commands=squid_crm.commands, hidden=True, help=squid_crm.help),
+)
 
 
 @main.group()

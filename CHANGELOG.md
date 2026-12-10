@@ -12,6 +12,16 @@ file is a release-oriented complement to it, not a duplicate.
 
 ## [Unreleased]
 
+### Changed
+
+- The Squid-CRM findings contract is named after its repository: CLI
+  `pytagmanager squid-crm manifest|findings`, package `pytagmanager.squid_crm`,
+  schema `schemas/squid-crm/v1/tag-finding.schema.json`, docs
+  `docs/SQUID_CRM_FINDINGS.md` and contract id
+  `pytagmanager.squid_crm.tag-finding.v1` (still proposed, no live consumer).
+  `pytagmanager squid …` and `import pytagmanager.squid` keep working
+  (hidden alias; the import emits a `DeprecationWarning`).
+
 ## [0.7.0] - 2026-12-07
 
 ### Added
@@ -53,7 +63,7 @@ file is a release-oriented complement to it, not a duplicate.
 - Proposed Squid-CRM findings contract v1: `pytagmanager squid manifest` and
   `pytagmanager squid findings` emit a versioned `tagManagerFinding`
   object/field manifest, stable finding records, JSON Schema and lookup/upsert
-  write plan. No live Squid metadata or records were written.
+  write plan. No live Squid-CRM metadata or records were written.
 - SDR-driven validation v1: `diagnose --sdr` loads JSON/CSV Solution Design
   References, checks observed dataLayer events, required fields, types,
   allow-lists, page/selector conditions and optional network observation, and

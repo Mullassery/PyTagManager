@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://pytagmanager.local/schemas/squid/v1/tag-finding.schema.json",
-  "title": "PyTagManager Squid tagManagerFinding record v1",
+  "$id": "https://pytagmanager.local/schemas/squid-crm/v1/tag-finding.schema.json",
+  "title": "PyTagManager Squid-CRM tagManagerFinding record v1",
   "description": "One custom-object record for Squid-CRM. Records carry diagnostic evidence, never raw consent strings or full dataLayer payloads.",
   "type": "object",
   "required": [
@@ -21,7 +21,7 @@
     "id": {
       "type": "string",
       "format": "uuid",
-      "description": "Existing Squid record id, added only after a findingId lookup match."
+      "description": "Existing Squid-CRM record id, added only after a findingId lookup match."
     },
     "name": {"type": "string", "minLength": 1, "maxLength": 200},
     "findingId": {

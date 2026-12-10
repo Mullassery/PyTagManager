@@ -107,7 +107,7 @@ pytagmanager gtm-plan --generated gtm.json --container GTM-XXXXXXX --credentials
 | **Consent** | `cmp audit`, `cmp tags` | What does the CMP expose, what fired before/after choice, does it persist, and did any tag fire against the recorded consent? |
 | **Implementation** | `crawl --export`, `diff`, `--render` | What should be tagged, and what changed between crawls? |
 | **Operations** | `container`, `config`, `environment`, `cdn`, `serve-ingest` | How is tag configuration versioned, reviewed, published, and collected? |
-| **Ecosystem contract** | `squid manifest`, `squid findings` | What exact Squid custom-object schema and write plan should consume PyTagManager findings? |
+| **Ecosystem contract** | `squid-crm manifest`, `squid-crm findings` | What exact Squid-CRM custom-object schema and write plan should consume PyTagManager findings? |
 
 ### GTM container analysis
 
@@ -192,7 +192,7 @@ This project has an explicit documentation-honesty policy:
 
 See [`docs/internal/ROADMAP_HONEST.md`](docs/internal/ROADMAP_HONEST.md) for exactly what is built and reachable, built but not reachable, not built, and red in CI.
 
-For the PyTagManager-owned Squid findings contract, run `pytagmanager squid manifest` and see [`docs/SQUID_FINDINGS.md`](docs/SQUID_FINDINGS.md). It is a proposed contract with no live Squid write path yet.
+For the PyTagManager-owned Squid-CRM findings contract, run `pytagmanager squid-crm manifest` and see [`docs/SQUID_CRM_FINDINGS.md`](docs/SQUID_CRM_FINDINGS.md). It is a proposed contract with no live Squid-CRM write path yet.
 
 ## What's next
 
@@ -201,7 +201,7 @@ SDR validation v1 now covers observed dataLayer events and parameters. Remaining
 - **SDR depth:** cross-platform network parameter contracts (GA4/Adobe/Segment/etc.) and multi-page/SPA condition joins.
 - **Data-layer recommendations:** parameter `available` flags, JSON-LD/microdata prefilling and a Markdown implementation guide.
 - **Release integrity:** multi-platform wheel artifacts beyond the macOS arm64 wheel; source installs already use the sdist.
-- **Ecosystem contracts:** the PyTagManager side of the Squid findings contract is defined; Squid acceptance and a live write test remain pending.
+- **Ecosystem contracts:** the PyTagManager side of the Squid-CRM findings contract is defined; Squid-CRM acceptance and a live write test remain pending.
 
 See [`docs/internal/QUEUE_STATUS.md`](docs/internal/QUEUE_STATUS.md) for the prioritized backlog.
 
@@ -244,7 +244,7 @@ flowchart LR
 - **No compliance certification.** CMP findings are evidence, not a legal opinion.
 - **SDR validation is limited to observed journeys.** It checks dataLayer presence, fields, types, allow-lists and conditions; it does not prove GA4/Adobe parameter equivalence, server-side delivery or consent enforcement.
 - **Collection hardening is partial.** Per-event batch limits and opt-in trusted-proxy identity are covered by local HTTP tests. Live reverse-proxy/CDN behavior, bounded worker concurrency, and multi-host idempotency remain unverified.
-- **Squid integration is a proposed contract only.** PyTagManager emits a `tagManagerFinding` manifest and records, but does not create Squid metadata, hold Squid credentials or write records. Squid must accept the schema and the lookup/upsert sequence before this is an integration.
+- **Squid-CRM integration is a proposed contract only.** PyTagManager emits a `tagManagerFinding` manifest and records, but does not create Squid-CRM metadata, hold Squid-CRM credentials or write records. Squid-CRM must accept the schema and the lookup/upsert sequence before this is an integration.
 
 ## Development
 
@@ -265,7 +265,7 @@ Architecture, design decisions, and the road not taken:
 - [`docs/SDR_VALIDATION.md`](docs/SDR_VALIDATION.md)
 - [`CHANGELOG.md`](CHANGELOG.md)
 - [`ECOSYSTEM_INTEGRATION.md`](ECOSYSTEM_INTEGRATION.md) — verified ecosystem boundaries, security gaps and blockers
-- [`docs/SQUID_FINDINGS.md`](docs/SQUID_FINDINGS.md) — proposed Squid custom-object contract for findings
+- [`docs/SQUID_CRM_FINDINGS.md`](docs/SQUID_CRM_FINDINGS.md) — proposed Squid-CRM custom-object contract for findings
 
 ## Ecosystem integration status
 
@@ -273,10 +273,10 @@ PyTagManager stays standalone, but these cross-repo integrations are not green. 
 
 | Integration | Status | Blocking gap | Owner |
 |---|---|---|---|
-| PyCustomerHub + Squid | **CODE-SIDE RESOLVED** | Envelope mapping, `squid.*` schemas, and edge write-key auth implemented; live cross-service test pending | PyCustomerHub |
-| PyReverseETL + Squid | **CODE-SIDE RESOLVED** | Squid adapter sends stable `Idempotency-Key` and native person/company payloads; live account test pending | PyReverseETL |
-| PyTagShield + Squid | **CODE-SIDE RESOLVED** | Event-only consent contract (`pytagshield.consent.v1`) and runnable server implemented; live Squid test pending | PyTagShield |
-| ClusterAudienceKit / PyTagManager + Squid | **PARTIAL** | Both sides now define versioned custom-object schemas/write plans. Squid metadata acceptance and live write tests remain. | Squid + PyTagManager |
+| PyCustomerHub + Squid-CRM | **CODE-SIDE RESOLVED** | Envelope mapping, `squid.*` schemas, and edge write-key auth implemented; live cross-service test pending | PyCustomerHub |
+| PyReverseETL + Squid-CRM | **CODE-SIDE RESOLVED** | Squid-CRM adapter sends stable `Idempotency-Key` and native person/company payloads; live account test pending | PyReverseETL |
+| PyTagShield + Squid-CRM | **CODE-SIDE RESOLVED** | Event-only consent contract (`pytagshield.consent.v1`) and runnable server implemented; live Squid-CRM test pending | PyTagShield |
+| ClusterAudienceKit / PyTagManager + Squid-CRM | **PARTIAL** | Both sides now define versioned custom-object schemas/write plans. Squid-CRM metadata acceptance and live write tests remain. | Squid-CRM + PyTagManager |
 
 Evidence, boundaries and next steps: [`ECOSYSTEM_INTEGRATION.md`](ECOSYSTEM_INTEGRATION.md).
 

@@ -76,12 +76,12 @@ Statuses: **VERIFIED**, **PARTIAL**, **MISSING**, **BLOCKED**, **NOT APPLICABLE*
 | PyTagShield static config | produce | `control/pytagshield.py:project_to_pytagshield`; `config pytagshield-export`; `tests/python/test_control_pytagshield.py`; output accepted by real `pytagshield==0.2.0` `Config.from_yaml` and routed through `Pipeline.process` | **VERIFIED** | Not a 1:1 tag/trigger projection; unsupported semantics fail closed or warn. |
 | PyTagShield event forwarding | produce | `ingest/pytagshield.py:to_pytagshield_event` / `PyTagShieldClient`; `POST /api/v1/event`; `tests/python/test_ingest.py`; mapped event accepted by real `pytagshield==0.2.0` pipeline; local HTTP server verifies wire shape | **PARTIAL** | No live PyTagShield HTTP server/deployment test. The local server is a contract double, not delivery proof. |
 | PyTagShield control plane | produce | Source inspection found no registration/upload/activate/ack/effective endpoint in the audited 0.2.0 tree; contract is documented as provisional | **BLOCKED / unverified live** | Counterpart control plane not identified. Do not add an invented live client. |
-| PyCustomerHub ingestion | produce | Source inspection of PyCustomerHub's `crates/api/src/routes/events.rs` found `POST /events` with `EventEnvelope` fields `tenant_id`, `schema{name,version}`, `identity[]`, `data`, `source{type,name}`; no live call was made | **BLOCKED / unverified live** | Cross-repo blocker: OCDS envelope vs Squid envelope v1, no schema registration, and no write-key auth on the edge gateway. PyTagManager event v1 also lacks tenant/schema-ref/identity-array fields. No adapter was invented. |
-| ClusterAudienceKit | none | No customer scores/segments are produced or consumed | **NOT APPLICABLE for core / OPEN with Squid** | Segmentation belongs to ClusterAudienceKit. Segment custom-object schema remains open; PyTagManager does not define the segment contract. |
-| PyTagManager findings → Squid | produce | `python/pytagmanager/squid/findings.py`; `pytagmanager squid manifest|findings`; `schemas/squid/v1/tag-finding.schema.json`; `tests/python/test_squid_findings.py` | **PARTIAL / proposed contract** | Versioned `tagManagerFinding` object, record schema and lookup/upsert plan defined. Squid has not accepted the metadata, no live write was run, and no credentials are bundled. |
-| PyReverseETL | none | Collection deliberately does not perform activation or destination routing | **NOT APPLICABLE for core / BLOCKED with Squid** | Activation/CRM sync belongs to PyReverseETL/PyTagShield. Squid integration is blocked on an `Idempotency-Key` header and a per-record payload contract. |
+| PyCustomerHub ingestion | produce | Source inspection of PyCustomerHub's `crates/api/src/routes/events.rs` found `POST /events` with `EventEnvelope` fields `tenant_id`, `schema{name,version}`, `identity[]`, `data`, `source{type,name}`; no live call was made | **BLOCKED / unverified live** | Cross-repo blocker: OCDS envelope vs Squid-CRM envelope v1, no schema registration, and no write-key auth on the edge gateway. PyTagManager event v1 also lacks tenant/schema-ref/identity-array fields. No adapter was invented. |
+| ClusterAudienceKit | none | No customer scores/segments are produced or consumed | **NOT APPLICABLE for core / OPEN with Squid-CRM** | Segmentation belongs to ClusterAudienceKit. Segment custom-object schema remains open; PyTagManager does not define the segment contract. |
+| PyTagManager findings → Squid-CRM | produce | `python/pytagmanager/squid_crm/findings.py`; `pytagmanager squid-crm manifest|findings`; `schemas/squid-crm/v1/tag-finding.schema.json`; `tests/python/test_squid_crm_findings.py` | **PARTIAL / proposed contract** | Versioned `tagManagerFinding` object, record schema and lookup/upsert plan defined. Squid-CRM has not accepted the metadata, no live write was run, and no credentials are bundled. |
+| PyReverseETL | none | Collection deliberately does not perform activation or destination routing | **NOT APPLICABLE for core / BLOCKED with Squid-CRM** | Activation/CRM sync belongs to PyReverseETL/PyTagShield. Squid-CRM integration is blocked on an `Idempotency-Key` header and a per-record payload contract. |
 | Squid-CRM | none | No customer-record or RBAC contract exists here | **BLOCKED for writes / NOT APPLICABLE for core** | No write-key auth on the edge gateway and no schema registration for the blocked PyCustomerHub/PyReverseETL paths. CRM ownership stays in Squid-CRM. |
-| PyTagShield → Squid records | produce/consume | No live or contract-tested record path exists; audited PyTagShield server binary was a no-op | **UNVERIFIED / OPEN** | Consent attachment semantics are unresolved: records vs events vs both. Do not treat this as a supported delivery path. |
+| PyTagShield → Squid-CRM records | produce/consume | No live or contract-tested record path exists; audited PyTagShield server binary was a no-op | **UNVERIFIED / OPEN** | Consent attachment semantics are unresolved: records vs events vs both. Do not treat this as a supported delivery path. |
 | QuillSift | none | PyTagManager delegates crawl/fetch to MudFish; no QuillSift dependency or adapter | **NOT APPLICABLE** | Adding a second crawler path would duplicate MudFish and create conflicting SSRF/budget semantics. |
 | Internal Web/Android/iOS SDKs | produce/consume | Shared event v1 schema and fixtures in `schemas/events/v1/`; Web SDK and Swift checks pass | **PARTIAL** | Android build/device tests and iOS XCTest are unavailable in this environment; both must run in CI or a developer environment. |
 
@@ -154,7 +154,7 @@ native contract checks; it is not a PyTagManager dependency.
 | Command | Result |
 |---|---|
 | `pytest tests/python/test_ingest.py -q` | **34 passed** |
-| `pytest tests/python/test_squid_findings.py -q` | **9 passed** |
+| `pytest tests/python/test_squid_crm_findings.py -q` | **9 passed** |
 | `pytest tests/python/test_sdr.py -q` | **13 passed** |
 | `pytest tests/python/test_control_pytagshield.py -q` | **20 passed** (native validation and routing executed) |
 | `cargo test --workspace -q` | **23 passed** (8 unit, 15 integration) |
@@ -248,23 +248,23 @@ section F is claimed as tested.
     no control-plane API or auth layer; no live control-plane test exists. Do
     not expose the provisional contract as if it were protected.
 
-## G2. Cross-repo Squid blockers (reported 2026-10-23)
+## G2. Cross-repo Squid-CRM blockers (reported 2026-10-23)
 
 These are cross-repo blockers, not PyTagManager feature gaps. They are recorded
 here so no adapter, schema or delivery claim is invented ahead of the contract.
 
 | Integration | Status | Key gap | Next move owner |
 |---|---|---|---|
-| PyCustomerHub + Squid | **CODE-SIDE RESOLVED** | Envelope mapping, `squid.*` schemas, and edge write-key auth implemented; live cross-service test pending | PyCustomerHub |
-| PyReverseETL + Squid | **CODE-SIDE RESOLVED** | Squid adapter sends stable `Idempotency-Key` and native person/company payloads; live account test pending | PyReverseETL |
-| PyTagShield + Squid | **CODE-SIDE RESOLVED** | Event-only consent contract (`pytagshield.consent.v1`) and runnable server implemented; live Squid test pending | PyTagShield |
-| ClusterAudienceKit / PyTagManager + Squid | **PARTIAL** | Both sides now define versioned custom-object schemas/write plans. Squid metadata acceptance and live write tests remain. | Squid + PyTagManager |
+| PyCustomerHub + Squid-CRM | **CODE-SIDE RESOLVED** | Envelope mapping, `squid.*` schemas, and edge write-key auth implemented; live cross-service test pending | PyCustomerHub |
+| PyReverseETL + Squid-CRM | **CODE-SIDE RESOLVED** | Squid-CRM adapter sends stable `Idempotency-Key` and native person/company payloads; live account test pending | PyReverseETL |
+| PyTagShield + Squid-CRM | **CODE-SIDE RESOLVED** | Event-only consent contract (`pytagshield.consent.v1`) and runnable server implemented; live Squid-CRM test pending | PyTagShield |
+| ClusterAudienceKit / PyTagManager + Squid-CRM | **PARTIAL** | Both sides now define versioned custom-object schemas/write plans. Squid-CRM metadata acceptance and live write tests remain. | Squid-CRM + PyTagManager |
 
 PyTagManager now owns one half of the findings contract: a versioned
 `tagManagerFinding` object, record schema and lookup/upsert plan
-(`docs/SQUID_FINDINGS.md`). That does not resolve the blocker until Squid accepts
+(`docs/SQUID_CRM_FINDINGS.md`). That does not resolve the blocker until Squid-CRM accepts
 the metadata contract and a live write test passes. PyTagManager does not add a
-Squid runtime dependency or credential path.
+Squid-CRM runtime dependency or credential path.
 
 ## H. Remaining gaps, blockers and counterpart changes
 
@@ -340,8 +340,8 @@ Squid runtime dependency or credential path.
 - PyTagShield 0.2.0 has no Linux wheel or sdist; Linux integration requires a
   source build from the PyTagShield checkout.
 - PyCustomerHub ingestion adapter is missing/blocked on contract decisions.
-- Squid findings contract is defined on the PyTagManager side but remains
-  proposed; Squid metadata acceptance, API-key provisioning and live writes are
+- Squid-CRM findings contract is defined on the PyTagManager side but remains
+  proposed; Squid-CRM metadata acceptance, API-key provisioning and live writes are
   pending.
 - Multi-host dedupe and live trusted-proxy/reverse-proxy verification are not
   built; local trusted-proxy header tests exist.

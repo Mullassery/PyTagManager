@@ -16,9 +16,9 @@ This file records what was shipped, what is blocked/failed, and what is rejected
   forwarding headers are trusted only from explicitly configured proxy CIDRs.
   Local HTTP tests cover spoof rejection, proxy chains, malformed headers and
   batch accounting.
-- Squid findings contract v1 (`pytagmanager squid manifest|findings`): proposed
+- Squid-CRM findings contract v1 (`pytagmanager squid-crm manifest|findings`): proposed
   `tagManagerFinding` object/field manifest, stable finding records, record schema
-  and lookup/upsert plan. No live Squid write or metadata creation.
+  and lookup/upsert plan. No live Squid-CRM write or metadata creation.
 - SDR-driven validation v1 (`diagnose --sdr`): JSON/CSV SDR loading, event and
   parameter checks, alignment scoring, page/selector conditions, optional network
   observation and `--fail-on-sdr-mismatch` CI gate. No cross-platform network
@@ -77,10 +77,10 @@ scheduled alongside the product phase they unblock, not after all phases.
 - PyTagShield control-plane registration/sync/activation: counterpart exposes no control API; see `ECOSYSTEM_INTEGRATION.md`.
 - PyTagShield 0.2.0 packaging: only macOS arm64 wheel, no Linux wheel or sdist; Linux requires a source build.
 - PyCustomerHub event ingestion adapter: blocked on tenant/schema/identity mapping decisions; no adapter is claimed.
-- PyCustomerHub + Squid: blocked on OCDS-vs-Squid envelope v1, schema registration and edge write-key auth (owner: PyCustomerHub).
-- PyReverseETL + Squid: blocked on missing `Idempotency-Key` and per-record payload contract (owner: PyReverseETL).
-- PyTagShield + Squid: unverified/open on consent attachment (records vs events vs both); server binary was a no-op in the audited tree (owner: PyTagShield).
-- ClusterAudienceKit / PyTagManager + Squid: PyTagManager findings schema/write plan defined; Squid acceptance and live write test pending. Segment schema remains ClusterAudienceKit (owners: Squid + PyTagManager / ClusterAudienceKit).
+- PyCustomerHub + Squid-CRM: blocked on OCDS-vs-Squid envelope v1, schema registration and edge write-key auth (owner: PyCustomerHub).
+- PyReverseETL + Squid-CRM: blocked on missing `Idempotency-Key` and per-record payload contract (owner: PyReverseETL).
+- PyTagShield + Squid-CRM: unverified/open on consent attachment (records vs events vs both); server binary was a no-op in the audited tree (owner: PyTagShield).
+- ClusterAudienceKit / PyTagManager + Squid-CRM: PyTagManager findings schema/write plan defined; Squid-CRM acceptance and live write test pending. Segment schema remains ClusterAudienceKit (owners: Squid-CRM + PyTagManager / ClusterAudienceKit).
 - GTM write/apply needs a resource mapper and live credentials; `gtm-plan` is the safe review path.
 - Full Playwright CI rerun is pending after the Click fix.
 

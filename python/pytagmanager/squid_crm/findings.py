@@ -1,8 +1,8 @@
 """Versioned PyTagManager findings contract for Squid-CRM custom objects.
 
-This module defines the PyTagManager side of the Squid custom-object contract.
-It does not perform network writes and does not assume a live Squid workspace.
-A write plan is emitted for a Squid adapter to execute after metadata creation,
+This module defines the PyTagManager side of the Squid-CRM custom-object contract.
+It does not perform network writes and does not assume a live Squid-CRM workspace.
+A write plan is emitted for a Squid-CRM adapter to execute after metadata creation,
 API-key authorization and a live contract test.
 """
 
@@ -16,7 +16,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 CONTRACT_VERSION = 1
-CONTRACT_ID = "pytagmanager.squid.tag-finding.v1"
+CONTRACT_ID = "pytagmanager.squid_crm.tag-finding.v1"
 OBJECT_NAME_SINGULAR = "tagManagerFinding"
 OBJECT_NAME_PLURAL = "tagManagerFindings"
 LABEL_SINGULAR = "Tag Manager Finding"
@@ -127,7 +127,7 @@ FIELD_DEFINITIONS = (
         "label": "Schema Version",
         "type": "TEXT",
         "isNullable": False,
-        "description": "PyTagManager Squid finding record schema version.",
+        "description": "PyTagManager Squid-CRM finding record schema version.",
     },
 )
 
@@ -238,7 +238,7 @@ def diagnosis_to_finding_record(
     *,
     source: str = "diagnose",
 ) -> dict[str, Any]:
-    """Map one diagnose diagnostic/additional finding to a Squid record.
+    """Map one diagnose diagnostic/additional finding to a Squid-CRM record.
 
     Raw diagnostic details are used only for identity and selected safe fields;
     they are not copied into the emitted record.
@@ -347,7 +347,7 @@ def build_finding_manifest() -> dict[str, Any]:
                 for field in FIELD_DEFINITIONS
             ],
         },
-        "record_schema": "schemas/squid/v1/tag-finding.schema.json",
+        "record_schema": "schemas/squid-crm/v1/tag-finding.schema.json",
         "upsert": {
             "method": "POST",
             "path": f"/rest/{OBJECT_NAME_PLURAL}/upsert",
@@ -365,15 +365,15 @@ def build_finding_manifest() -> dict[str, Any]:
                 "value": "sha256 of the canonical batch body, prefixed pytagmanager-findings-v1:",
             },
         },
-        "required_squid_acceptance": [
+        "required_squid_crm_acceptance": [
             "Create the tagManagerFinding object and all declared fields from metadata_operations.",
             "Enforce findingId uniqueness within a workspace.",
             "Confirm the REST lookup query and /upsert behavior against a live/test workspace.",
             "Grant the adapter an API key with Update capability; do not expose it to browsers.",
         ],
         "limitations": [
-            "This is a proposed contract, not a live Squid integration.",
-            "PyTagManager does not perform Squid writes or hold Squid credentials.",
+            "This is a proposed contract, not a live Squid-CRM integration.",
+            "PyTagManager does not perform Squid-CRM writes or hold Squid-CRM credentials.",
             "Segments are owned by ClusterAudienceKit; this contract covers findings only.",
             "No generated GraphQL type is assumed; REST is the interim path.",
             "No consent decision or compliance verdict is encoded in a finding record.",
@@ -444,7 +444,7 @@ def build_findings_plan(
             "match_field": "findingId",
             "steps": [
                 "Resolve each findingId with the documented REST lookup.",
-                "Add the existing Squid record id to records that already exist.",
+                "Add the existing Squid-CRM record id to records that already exist.",
                 "POST the batch to /rest/tagManagerFindings/upsert.",
                 "Retry the identical request with the same Idempotency-Key on transient failure.",
             ],

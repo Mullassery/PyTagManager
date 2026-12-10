@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 from pytagmanager.cli import main
-from pytagmanager.squid import (
+from pytagmanager.squid_crm import (
     CONTRACT_ID,
     OBJECT_NAME_PLURAL,
     SquidContractError,
@@ -138,7 +138,7 @@ def test_plan_skips_healthy_journeys_and_has_stable_idempotency():
 def test_record_matches_the_published_json_schema_required_shape():
     schema = json.loads(
         (
-            Path(__file__).parents[2] / "schemas" / "squid" / "v1" / "tag-finding.schema.json"
+            Path(__file__).parents[2] / "schemas" / "squid-crm" / "v1" / "tag-finding.schema.json"
         ).read_text()
     )
     record = diagnosis_to_finding_record(_finding())
@@ -188,7 +188,7 @@ def test_plan_rejects_non_object_reports():
 
 def test_squid_cli_manifest_and_findings_plan(tmp_path):
     runner = CliRunner()
-    manifest_result = runner.invoke(main, ["squid", "manifest"])
+    manifest_result = runner.invoke(main, ["squid-crm", "manifest"])
     assert manifest_result.exit_code == 0, manifest_result.output
     manifest = json.loads(manifest_result.output)
     assert manifest["contract"] == CONTRACT_ID
@@ -198,7 +198,7 @@ def test_squid_cli_manifest_and_findings_plan(tmp_path):
     plan_result = runner.invoke(
         main,
         [
-            "squid",
+            "squid-crm",
             "findings",
             "--input",
             str(report_path),
@@ -210,3 +210,17 @@ def test_squid_cli_manifest_and_findings_plan(tmp_path):
     plan = json.loads(plan_result.output)
     assert plan["workspace_id"] == "workspace-1"
     assert len(plan["records"]) == 2
+
+
+def test_deprecated_squid_aliases_still_work():
+    import importlib
+    import warnings
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        legacy = importlib.import_module("pytagmanager.squid")
+    assert any(issubclass(w.category, DeprecationWarning) for w in caught)
+    assert legacy.build_finding_manifest is not None
+    result = CliRunner().invoke(main, ["squid", "manifest"])
+    assert result.exit_code == 0, result.output
+    assert "squid " not in CliRunner().invoke(main, ["--help"]).output

@@ -43,7 +43,7 @@ an optional event-ingest service.
 - **macOS arm64 wheel only;** Linux/Windows require a Rust build.
 - Live reverse-proxy/CDN, multi-host idempotency, and bounded-worker behavior
   are documented as unverified.
-- Squid integration is a contract/proposal, not a live write path.
+- Squid-CRM integration is a contract/proposal, not a live write path.
 - Mobile SDKs are lightly verified.
 - Local build artifacts (`_core.abi3.so`, `__pycache__`) are present but
   gitignored, not tracked.
@@ -66,7 +66,7 @@ with cited evidence and confidence levels.
    arm64.
 6. P1: add live proxy/CDN and multi-host dedupe tests.
 7. P2: add ingest metrics/tracing and a production server recommendation.
-8. P2: label Squid and mobile as experimental until live verification exists.
+8. P2: label Squid-CRM and mobile as experimental until live verification exists.
 
 ## Do not build
 
