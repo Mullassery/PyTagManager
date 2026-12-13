@@ -561,13 +561,18 @@ def test_single_mistake_is_detected(mutate, expected):
 
 
 def test_every_explained_code_is_exercised_by_a_test():
-    exercised = {code for _, code in MUTATIONS}
+    exercised = {code for _, code in MUTATIONS + MUTATIONS_2}
     exercised |= set(_codes(_load("misconfigured_container.json")))
     exercised |= {
         "duplicate_tag_name",
         "duplicate_trigger_name",
         "tag_without_trigger",
         "trigger_without_tag",
+    }
+    exercised |= {
+        "environment_not_mapped",
+        "environment_lookup_unknown_row",
+        "measurement_id_not_environment_aware",
     }
     assert set(EXPLANATIONS) - exercised == set()
 
@@ -788,3 +793,403 @@ def test_cli_fail_on_and_min_severity():
     assert payload["summary"]["low"] == 0
     first = payload["findings"][0]
     assert {"title", "impact", "fix_steps", "category", "object_name"} <= set(first)
+
+
+# ---------------------------------------------------------------------------
+# Firing options, wait-for-tags, form validation, workspaces, environments,
+# custom template parameters, nested lookups
+# ---------------------------------------------------------------------------
+
+_VENDOR_TEMPLATE_PARAMS = [
+    {
+        "type": "TEXT",
+        "name": "pixelId",
+        "displayName": "Pixel ID",
+        "simpleValueType": True,
+        "valueValidators": [{"type": "NON_EMPTY"}],
+    },
+    {"type": "CHECKBOX", "name": "debug", "simpleValueType": True},
+    {
+        "type": "GROUP",
+        "name": "advanced",
+        "subParams": [
+            {
+                "type": "TEXT",
+                "name": "region",
+                "simpleValueType": True,
+                "valueValidators": [{"type": "NON_EMPTY"}],
+                "enablingConditions": [
+                    {"paramName": "debug", "paramValue": True, "type": "EQUALS"}
+                ],
+            }
+        ],
+    },
+]
+_VENDOR_CODE = (
+    "const sendPixel = require('sendPixel');\n"
+    "sendPixel('https://px.vendor.example/?id=' + data.pixelId, data.gtmOnSuccess, "
+    "data.gtmOnFailure);"
+)
+
+
+def _permissions(allowed: str) -> list:
+    return [
+        {
+            "instance": {
+                "key": {"publicId": "send_pixel", "versionId": "1"},
+                "param": [{"key": "allowedUrls", "value": {"type": 1, "string": allowed}}],
+            }
+        }
+    ]
+
+
+def _template_data(params=None, code=_VENDOR_CODE, allowed="specific") -> str:
+    return (
+        '___INFO___\n\n{"type": "TAG", "displayName": "Vendor pixel"}\n\n\n'
+        f"___TEMPLATE_PARAMETERS___\n\n{json.dumps(params or _VENDOR_TEMPLATE_PARAMS)}\n\n\n"
+        f"___SANDBOXED_JS_FOR_WEB_TEMPLATE___\n\n{code}\n\n\n"
+        f"___WEB_PERMISSIONS___\n\n{json.dumps(_permissions(allowed))}\n"
+    )
+
+
+def _add_vendor_tag(d, tag_params, **template_kwargs) -> None:
+    d["containerVersion"]["customTemplate"] = [
+        {
+            "templateId": "77",
+            "name": "Vendor pixel",
+            "templateData": _template_data(**template_kwargs),
+        }
+    ]
+    d["containerVersion"]["tag"].append(
+        {
+            "tagId": "15",
+            "name": "Vendor - pixel",
+            "type": "cvt_KDDGR_77",
+            "parameter": [
+                {"type": "TEMPLATE", "key": k, "value": v} for k, v in tag_params.items()
+            ],
+            "firingTriggerId": ["2147479553"],
+            "tagFiringOption": "ONCE_PER_LOAD",
+        }
+    )
+
+
+def _consent_ready(d) -> None:
+    d["containerVersion"]["tag"].append(
+        _html_tag(
+            "30",
+            "CMP - defaults",
+            "<script>gtag('consent','default',{ad_storage:'denied'});</script>",
+            "2147479572",
+        )
+    )
+
+
+def _form_trigger(d, **settings) -> None:
+    trigger = {"triggerId": "64", "name": "Form - contact", "type": "FORM_SUBMISSION"}
+    trigger.update({k: {"type": "BOOLEAN", "value": v} for k, v in settings.items()})
+    d["containerVersion"]["trigger"].append(trigger)
+    _tag(d, "12")["firingTriggerId"].append("64")
+
+
+def _env_lookup(d, rows: dict[str, str], default: str | None = None) -> None:
+    _lookup_id_variable(d, rows, default)
+    _set_param(_var(d, "50"), "input", "{{Environment Name}}")
+    d["containerVersion"]["builtInVariable"].append(
+        {"type": "ENVIRONMENT_NAME", "name": "Environment Name"}
+    )
+    _set_param(_tag(d, "11"), "measurementIdOverride", "{{LT - GA4 ID}}")
+    _set_param(_tag(d, "12"), "measurementIdOverride", "{{LT - GA4 ID}}")
+
+
+ENVIRONMENTS = {
+    "environment": [
+        {"name": "Live", "type": "live"},
+        {"name": "Latest", "type": "latest"},
+        {"name": "Staging", "type": "user"},
+        {"name": "Dev", "type": "user"},
+    ]
+}
+
+
+def _m2_once_per_page_on_click(d):
+    _tag(d, "12")["tagFiringOption"] = "ONCE_PER_LOAD"
+
+
+def _m2_pixel_base_on_custom_event(d):
+    _consent_ready(d)
+    d["containerVersion"]["tag"].append(
+        _html_tag(
+            "15",
+            "Meta - base",
+            "<script>fbq('init','123');fbq('track','PageView');</script>",
+            "20",
+            consentSettings={"consentStatus": "NEEDED"},
+        )
+    )
+
+
+def _m2_click_no_wait_for_tags(d):
+    d["containerVersion"]["tag"].append(
+        _html_tag(
+            "15", "CHTML - outbound beacon", "<script>new Image().src='/t?o=1';</script>", "22"
+        )
+    )
+
+
+def _m2_wait_for_tags_long(d):
+    _m2_click_no_wait_for_tags(d)
+    _trigger(d, "22").update(
+        waitForTags={"type": "BOOLEAN", "value": "true"},
+        waitForTagsTimeout={"type": "TEMPLATE", "value": "6000"},
+    )
+
+
+def _m2_form_no_validation(d):
+    _form_trigger(d)
+
+
+def _m2_workspace_draft(d):
+    d["containerVersion"]["containerVersionId"] = "0"
+
+
+def _m2_template_required_empty(d):
+    _add_vendor_tag(d, {"pixelId": ""})
+
+
+def _m2_template_renamed_param(d):
+    _add_vendor_tag(d, {"pixelId": "123", "pixelID": "123"})
+
+
+def _m2_template_no_success(d):
+    _add_vendor_tag(
+        d, {"pixelId": "123"}, code="require('sendPixel')('https://px.vendor.example/');"
+    )
+
+
+def _m2_template_any_url(d):
+    _add_vendor_tag(d, {"pixelId": "123"}, allowed="any")
+
+
+def _m2_nested_lookup_bad_id(d):
+    inner = {
+        "variableId": "51",
+        "name": "LT - staging ids",
+        "type": "smm",
+        "parameter": [
+            {"type": "TEMPLATE", "key": "input", "value": "{{Page URL}}"},
+            {
+                "type": "LIST",
+                "key": "map",
+                "list": [
+                    {
+                        "type": "MAP",
+                        "map": [
+                            {
+                                "type": "TEMPLATE",
+                                "key": "key",
+                                "value": "https://staging.example.com/",
+                            },
+                            {"type": "TEMPLATE", "key": "value", "value": "g-stage 1"},
+                        ],
+                    }
+                ],
+            },
+        ],
+    }
+    d["containerVersion"]["variable"].append(inner)
+    _lookup_id_variable(
+        d, {"www.example.com": "G-CLEAN1234", "staging.example.com": "{{LT - staging ids}}"}
+    )
+
+
+def _m2_variable_cycle(d):
+    for vid, name, ref in (
+        ("52", "Const - A", "{{Const - B}}"),
+        ("53", "Const - B", "{{Const - A}}"),
+    ):
+        d["containerVersion"]["variable"].append(
+            {
+                "variableId": vid,
+                "name": name,
+                "type": "c",
+                "parameter": [{"type": "TEMPLATE", "key": "value", "value": ref}],
+            }
+        )
+
+
+MUTATIONS_2 = [
+    (_m2_once_per_page_on_click, "tag_fires_once_per_page"),
+    (_m2_pixel_base_on_custom_event, "pixel_base_code_repeats"),
+    (_m2_click_no_wait_for_tags, "click_trigger_no_wait_for_tags"),
+    (_m2_wait_for_tags_long, "wait_for_tags_timeout_long"),
+    (_m2_form_no_validation, "form_trigger_no_validation_check"),
+    (_m2_workspace_draft, "export_is_workspace_draft"),
+    (_m2_template_required_empty, "custom_template_required_param_missing"),
+    (_m2_template_renamed_param, "custom_template_unknown_param"),
+    (_m2_template_no_success, "custom_template_no_success_callback"),
+    (_m2_template_any_url, "custom_template_broad_permissions"),
+    (_m2_nested_lookup_bad_id, "invalid_measurement_id"),
+    (_m2_variable_cycle, "variable_reference_cycle"),
+]
+
+
+@pytest.mark.parametrize(
+    ("mutate", "expected"),
+    MUTATIONS_2,
+    ids=[m.__name__.removeprefix("_m2_") for m, _ in MUTATIONS_2],
+)
+def test_single_mistake_is_detected_round_2(mutate, expected):
+    doc = _load("clean_container.json")
+    mutate(doc)
+    assert expected in _codes(doc)
+
+
+def test_nested_lookup_finding_shows_the_full_path():
+    doc = _load("clean_container.json")
+    _m2_nested_lookup_bad_id(doc)
+    finding = next(
+        f for f in analyze_container(doc, now_ms=NOW_MS) if f.code == "invalid_measurement_id"
+    )
+    assert "{{LT - GA4 ID}}" in finding.message
+    assert "→" in finding.message
+    assert "{{LT - staging ids}}" in finding.message
+
+
+def test_cycle_is_reported_once_with_the_loop():
+    doc = _load("clean_container.json")
+    _m2_variable_cycle(doc)
+    cycles = [
+        f for f in analyze_container(doc, now_ms=NOW_MS) if f.code == "variable_reference_cycle"
+    ]
+    assert len(cycles) == 1
+    assert "{{Const - A}} → {{Const - B}} → {{Const - A}}" in cycles[0].message
+
+
+def test_environment_missing_from_lookup_and_stale_row():
+    doc = _load("clean_container.json")
+    _env_lookup(
+        doc, {"Live": "G-CLEAN1234", "Staging": "G-STAGE999", "QA": "G-QA9999"}, "G-CLEAN1234"
+    )
+    findings = analyze_container(doc, now_ms=NOW_MS, environments=ENVIRONMENTS)
+    by_code = {f.code: f for f in findings}
+    assert "'Dev'" in by_code["environment_not_mapped"].message
+    assert "default 'G-CLEAN1234'" in by_code["environment_not_mapped"].message
+    assert "'QA'" in by_code["environment_lookup_unknown_row"].message
+    assert "measurement_id_not_environment_aware" not in by_code
+
+
+def test_hard_coded_id_with_user_environments():
+    doc = _load("clean_container.json")
+    findings = analyze_container(doc, now_ms=NOW_MS, environments=["Staging"])
+    finding = next(f for f in findings if f.code == "measurement_id_not_environment_aware")
+    assert "G-CLEAN1234" in finding.message and "'Staging'" in finding.message
+
+
+def test_environment_checks_are_silent_when_everything_is_mapped():
+    doc = _load("clean_container.json")
+    _env_lookup(
+        doc,
+        {
+            "Live": "G-CLEAN1234",
+            "Latest": "G-CLEAN1234",
+            "Staging": "G-STAGE999",
+            "Dev": "G-DEV9999",
+        },
+        "G-CLEAN1234",
+    )
+    findings = analyze_container(doc, now_ms=NOW_MS, environments=ENVIRONMENTS)
+    assert [f.to_dict() for f in findings] == []
+
+
+def test_environment_checks_need_an_environments_list():
+    doc = _load("clean_container.json")
+    assert analyze_container(doc, now_ms=NOW_MS, environments=None) == []
+    assert analyze_container(doc, now_ms=NOW_MS, environments=["Live"]) != []
+    live_only = {"environment": [{"name": "Live", "type": "live"}]}
+    assert analyze_container(doc, now_ms=NOW_MS, environments=live_only) == []
+
+
+def _negative2_purchase_once_per_page(d):
+    _tag(d, "11")["tagFiringOption"] = "ONCE_PER_LOAD"
+
+
+def _negative2_pixel_base_once_on_all_pages(d):
+    _consent_ready(d)
+    d["containerVersion"]["tag"].append(
+        _html_tag(
+            "15",
+            "Meta - base",
+            "<script>fbq('init','123');fbq('track','PageView');</script>",
+            consentSettings={"consentStatus": "NEEDED"},
+            tagFiringOption="ONCE_PER_LOAD",
+        )
+    )
+
+
+def _negative2_link_click_waits(d):
+    _m2_click_no_wait_for_tags(d)
+    _trigger(d, "22").update(
+        waitForTags={"type": "BOOLEAN", "value": "true"},
+        waitForTagsTimeout={"type": "TEMPLATE", "value": "2000"},
+    )
+
+
+def _negative2_form_validated(d):
+    _form_trigger(d, checkValidation="true")
+
+
+def _negative2_template_complete(d):
+    _add_vendor_tag(d, {"pixelId": "123", "debug": "false"})
+
+
+def _negative2_nested_lookup_valid(d):
+    _m2_nested_lookup_bad_id(d)
+    rows = _param_list(_var(d, "51"), "map")
+    rows[0]["map"][1]["value"] = "G-STAGE999"
+    for vid in ("50", "51"):
+        _var(d, vid)["parameter"] += [
+            {"type": "BOOLEAN", "key": "setDefaultValue", "value": "true"},
+            {"type": "TEMPLATE", "key": "defaultValue", "value": "G-CLEAN1234"},
+        ]
+
+
+def _param_list(item: dict, key: str) -> list:
+    return next(p for p in item["parameter"] if p["key"] == key)["list"]
+
+
+NEGATIVES_2 = [
+    _negative2_purchase_once_per_page,
+    _negative2_pixel_base_once_on_all_pages,
+    _negative2_link_click_waits,
+    _negative2_form_validated,
+    _negative2_template_complete,
+    _negative2_nested_lookup_valid,
+]
+
+
+@pytest.mark.parametrize(
+    "mutate", NEGATIVES_2, ids=[m.__name__.removeprefix("_negative2_") for m in NEGATIVES_2]
+)
+def test_correct_patterns_are_not_flagged_round_2(mutate):
+    doc = _load("clean_container.json")
+    mutate(doc)
+    assert [f.to_dict() for f in analyze_container(doc, now_ms=NOW_MS)] == []
+
+
+def test_cli_accepts_environments_file(tmp_path):
+    env_file = tmp_path / "environments.json"
+    env_file.write_text(json.dumps(ENVIRONMENTS), encoding="utf-8")
+    result = CliRunner().invoke(
+        cli.main,
+        [
+            "gtm",
+            "inspect",
+            str(FIXTURES / "clean_container.json"),
+            "--environments",
+            str(env_file),
+            "--brief",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "measurement_id_not_environment_aware" in result.output

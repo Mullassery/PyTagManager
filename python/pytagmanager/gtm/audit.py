@@ -13,6 +13,7 @@ and the ``builtInVariable`` list of enabled built-ins.
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from collections.abc import Iterator, Mapping
@@ -201,6 +202,45 @@ _MARKETING_HTML_RE = re.compile(
 )
 _RE2_UNSUPPORTED_RE = re.compile(r"\(\?<?[=!]|\\[1-9]")
 _REGEX_FILTER_TYPES = frozenset({"MATCH_REGEX", "MATCH_REGEX_IGNORE_CASE"})
+# Trigger types that can fire many times on one page load.
+_REPEATABLE_TRIGGER_TYPES = frozenset(
+    {
+        "CLICK",
+        "LINK_CLICK",
+        "FORM_SUBMISSION",
+        "CUSTOM_EVENT",
+        "HISTORY_CHANGE",
+        "SCROLL_DEPTH",
+        "ELEMENT_VISIBILITY",
+        "YOU_TUBE_VIDEO",
+        "TIMER",
+        "JS_ERROR",
+    }
+)
+# Events that legitimately happen once per page load.
+_ONCE_NATURAL_EVENTS = frozenset(
+    {"purchase", "refund", "sign_up", "login", "generate_lead", "tutorial_complete"}
+)
+# Tag types that send with sendBeacon/keepalive and survive navigation.
+_BEACON_TAG_TYPES = frozenset({"gaawe", "googtag", "gaawc"})
+_PIXEL_BASE_RE = re.compile(
+    r"fbq\(\s*['\"]init|\bttq\.load\(|pintrk\(\s*['\"]load|_linkedin_partner_id"
+    r"|bat\.bing\.com/bat\.js|snaptr\(\s*['\"]init|twq\(\s*['\"](?:init|config)"
+    r"|static\.hotjar\.com|clarity\.ms/tag",
+    re.IGNORECASE,
+)
+_BUILTIN_TRIGGER_TYPES = {
+    "2147479553": "PAGEVIEW",
+    "2147479572": "CONSENT_INIT",
+    "2147479573": "INIT",
+}
+_NON_USER_ENVIRONMENT_TYPES = frozenset({"live", "latest", "workspace"})
+_BROAD_PERMISSIONS = frozenset(
+    {"send_pixel", "inject_script", "inject_hidden_iframe", "send_beacon"}
+)
+_TEMPLATE_SECTION_RE = re.compile(r"^___([A-Z0-9_]+)___[ \t]*$", re.MULTILINE)
+_MAX_LOOKUP_DEPTH = 5
+
 _GOOGLE_CONFIG_TYPES = frozenset({"googtag", "gaawc"})
 _GOOGLE_MARKETING_TYPES = frozenset({"awct", "sp", "flc", "fls", "gclidw"})
 
@@ -307,6 +347,89 @@ EXPLANATIONS: dict[str, Explanation] = {
         "The tag's template was not exported or was deleted. Importing this container fails, or the tag "
         "cannot run.",
         "Re-add the template from the Community Template Gallery (or re-import it), then re-export.",
+    ),
+    "tag_fires_once_per_page": _x(
+        "Tag fires only once per page but its trigger repeats",
+        "With 'Once per page' only the first click/event on a page is sent. Every later add-to-cart, "
+        "video progress or scroll threshold on the same page is lost.",
+        "Open the tag → Advanced Settings → Tag firing options and choose 'Once per event'.",
+    ),
+    "pixel_base_code_repeats": _x(
+        "Pixel base code can run repeatedly",
+        "Base/initialisation code (fbq('init'), ttq.load, …) on a repeating trigger re-initialises the "
+        "pixel and usually sends PageView again each time, inflating page views and audiences.",
+        "Fire the base code once on All Pages (or Initialization), with 'Once per page'.",
+        "Send interactions with separate event tags (fbq('track', …)) on the repeating trigger.",
+    ),
+    "click_trigger_no_wait_for_tags": _x(
+        "Link/form trigger doesn't wait for tags",
+        "When the click or submit navigates away, the browser can cancel requests that haven't finished. "
+        "Pixels and Custom HTML tags (which don't use sendBeacon) then lose the hit.",
+        "Edit the trigger, tick 'Wait for Tags' (max 2000 ms) and limit it with 'Enable this trigger when…'.",
+        "Or move the hit to a tag type that sends with beacon (GA4).",
+    ),
+    "wait_for_tags_timeout_long": _x(
+        "'Wait for Tags' delay is long",
+        "Navigation is held for up to this long on every matching click, which visitors feel as a slow site.",
+        "Lower 'Max wait time' to 2000 ms or less.",
+    ),
+    "form_trigger_no_validation_check": _x(
+        "Form submission trigger fires on invalid submits",
+        "Without 'Check Validation' the trigger fires even when the browser blocks the submit (empty "
+        "required fields, bad email). Leads and sign-ups are over-counted.",
+        "Edit the trigger and tick 'Check Validation'.",
+    ),
+    "export_is_workspace_draft": _x(
+        "This export is an unpublished workspace",
+        "A workspace export (containerVersionId 0) describes draft changes, not what is live. Findings may "
+        "not match what visitors' browsers run today.",
+        "Audit the published version too (Versions → Export), or publish before relying on the result.",
+    ),
+    "environment_not_mapped": _x(
+        "Environment missing from an {{Environment Name}} lookup",
+        "That environment falls through to the default (often the production ID) or to undefined, so its "
+        "test traffic lands in production or nowhere.",
+        "Add a row for the environment to the lookup table, with the ID meant for it.",
+    ),
+    "environment_lookup_unknown_row": _x(
+        "Lookup row names an environment that doesn't exist",
+        "The environment was renamed or deleted, so the row never matches. Its environment now uses the default.",
+        "Rename the row to the current environment name or delete it.",
+    ),
+    "measurement_id_not_environment_aware": _x(
+        "Same Measurement ID in every environment",
+        "The container has staging/dev environments, but every Google/GA4 tag sends to one hard-coded ID. "
+        "Test traffic from those environments mixes into production reports.",
+        "Feed the ID from a Lookup table on {{Environment Name}} (or hostname) with a separate test property,",
+        "or add a filter on 'Debug Mode' / internal traffic in GA4.",
+    ),
+    "custom_template_required_param_missing": _x(
+        "Required template field is empty",
+        "The template marks this field as required. Without it the tag fails validation in GTM or runs "
+        "with a blank value (e.g. no pixel ID).",
+        "Open the tag and fill in the field.",
+    ),
+    "custom_template_unknown_param": _x(
+        "Tag sets a field the template doesn't define",
+        "Usually the template was updated and the field renamed or removed; the value is ignored.",
+        "Open the tag, re-enter the value in the template's current field, and save.",
+    ),
+    "custom_template_no_success_callback": _x(
+        "Custom template never reports success",
+        "Template code must call data.gtmOnSuccess(). Without it GTM shows the tag as 'still running', "
+        "tag sequencing waits for it, and timeouts are reported as failures.",
+        "Call data.gtmOnSuccess() when the tag finishes (and data.gtmOnFailure() on errors).",
+    ),
+    "custom_template_broad_permissions": _x(
+        "Custom template may send data to any URL",
+        "The template's permissions allow sending pixels or injecting scripts to any URL, so a template "
+        "update can send data anywhere without a permissions review.",
+        "In the template editor → Permissions, restrict the allowed URLs to the vendor's domains.",
+    ),
+    "variable_reference_cycle": _x(
+        "Variables reference each other in a loop",
+        "GTM cannot resolve a loop of variables; every variable in it returns undefined.",
+        "Break the loop: one of the variables must read from a real source (dataLayer, DOM, constant).",
     ),
     "paused_tag": _x(
         "Tag is paused",
@@ -527,6 +650,10 @@ _CATEGORIES = {
         "trigger_group_missing_member",
         "timer_trigger_unlimited",
         "paused_tag",
+        "tag_fires_once_per_page",
+        "click_trigger_no_wait_for_tags",
+        "wait_for_tags_timeout_long",
+        "form_trigger_no_validation_check",
         "sequenced_tag_missing",
         "sequenced_tag_paused",
     },
@@ -534,6 +661,7 @@ _CATEGORIES = {
         "unresolved_variable",
         "builtin_variable_not_enabled",
         "variable_self_reference",
+        "variable_reference_cycle",
         "unused_variable",
         "datalayer_variable_bad_path",
         "datalayer_variable_version_1",
@@ -560,6 +688,7 @@ _CATEGORIES = {
         "duplicate_trigger_name",
         "duplicate_ga4_event_delivery",
         "duplicate_measurement_id",
+        "pixel_base_code_repeats",
     },
     "custom_code": {
         "custom_html_missing_script_tag",
@@ -567,6 +696,16 @@ _CATEGORIES = {
         "custom_html_nested_container",
         "custom_html_document_write",
         "custom_template_missing",
+        "custom_template_required_param_missing",
+        "custom_template_unknown_param",
+        "custom_template_no_success_callback",
+        "custom_template_broad_permissions",
+    },
+    "environments": {
+        "export_is_workspace_draft",
+        "environment_not_mapped",
+        "environment_lookup_unknown_row",
+        "measurement_id_not_environment_aware",
     },
     "consent_privacy": {
         "marketing_tag_without_consent_check",
@@ -792,11 +931,17 @@ class _Collector:
 
 
 def analyze_container(
-    document: Mapping[str, Any], *, now_ms: int | None = None
+    document: Mapping[str, Any],
+    *,
+    now_ms: int | None = None,
+    environments: Any = None,
 ) -> list[GtmFinding]:
     """Return deterministic misconfiguration findings for a GTM export.
 
     ``now_ms`` pins "now" for schedule checks (tests); defaults to wall clock.
+    ``environments`` is optional: the GTM API ``environments.list`` response
+    (``{"environment": [...]}``), a list of environment objects, or a list of
+    names. It enables the environment-awareness checks.
     Findings are sorted most severe first.
     """
     now = int(time.time() * 1000) if now_ms is None else now_ms
@@ -816,9 +961,15 @@ def analyze_container(
     tag_names = {str(t.get("tagId", "")): str(t.get("name", "")) for t in tags}
     tags_by_name = {str(t.get("name")): t for t in tags if isinstance(t.get("name"), str)}
     trigger_ids = {str(t.get("triggerId")) for t in triggers if t.get("triggerId") is not None}
-    template_ids = {
-        str(t.get("templateId")) for t in _items(version, "customTemplate") if t.get("templateId")
+    templates_by_id = {
+        str(t.get("templateId")): t
+        for t in _items(version, "customTemplate")
+        if t.get("templateId")
     }
+    trigger_types = dict(_BUILTIN_TRIGGER_TYPES)
+    trigger_types.update(
+        {str(t.get("triggerId")): str(t.get("type", "")).upper() for t in triggers}
+    )
 
     def resolve_constant(value: Any) -> Any:
         if isinstance(value, str):
@@ -829,34 +980,45 @@ def analyze_container(
                     return _param(var, "value")
         return value
 
-    def resolve_candidates(value: Any) -> list[tuple[str, str]]:
+    def resolve_candidates(
+        value: Any, _seen: frozenset[str] = frozenset()
+    ) -> list[tuple[str, str]]:
         """Concrete values a parameter can take: literal, Constant, or every
-        output (and default) of a Lookup / RegEx table, one level deep."""
+        output (and default) of Lookup / RegEx tables, following nested tables
+        up to ``_MAX_LOOKUP_DEPTH`` levels. Each value carries the path that
+        produces it."""
         if not isinstance(value, str):
             return []
         match = _SINGLE_REF_RE.match(value)
         if not match:
             return [] if "{{" in value else [("", value)]
-        var = variables_by_name.get(match.group(1).strip())
-        if var is None:
+        ref = match.group(1).strip()
+        var = variables_by_name.get(ref)
+        if var is None or ref in _seen or len(_seen) >= _MAX_LOOKUP_DEPTH:
             return []
+        seen = _seen | {ref}
         if var.get("type") == "c":
             const = _param(var, "value")
             return [(f"via {value}", const)] if isinstance(const, str) else []
         if var.get("type") not in {"smm", "remm"}:
             return []
-        result: list[tuple[str, str]] = []
+        branches: list[tuple[str, Any]] = []
         rows = _param(var, "map")
         for row in rows if isinstance(rows, list) else []:
             data = _map_entry(row)
-            out_value = resolve_constant(data.get("value"))
-            if isinstance(out_value, str) and "{{" not in out_value:
-                result.append((f"via {value} when input is {data.get('key')!r}", out_value))
+            branches.append((f"via {value} when input is {data.get('key')!r}", data.get("value")))
         if _is_true(_param(var, "setDefaultValue")):
-            default = resolve_constant(_param(var, "defaultValue"))
-            if isinstance(default, str) and "{{" not in default:
-                result.append((f"via {value} default", default))
+            branches.append((f"via {value} default", _param(var, "defaultValue")))
+        result: list[tuple[str, str]] = []
+        for label, branch in branches:
+            for inner_label, inner in resolve_candidates(branch, seen):
+                result.append((f"{label} → {inner_label}" if inner_label else label, inner))
         return result
+
+    def is_environment_aware(value: Any) -> bool:
+        return len({v.strip().upper() for _, v in resolve_candidates(value)}) > 1 or (
+            isinstance(value, str) and "{{" in value and not resolve_candidates(value)
+        )
 
     # --- duplicate names ---------------------------------------------------
     for kind, items, id_key, code, severity in (
@@ -957,6 +1119,44 @@ def analyze_container(
             str(var.get("name", "")),
             var.get("parameter", var.get("parameters")),
         )
+
+    # --- variable reference cycles (A -> B -> A) ----------------------------
+    var_graph = {
+        name: {
+            r for r in _refs_in(v.get("parameter", v.get("parameters"))) if r in variables_by_name
+        }
+        for name, v in variables_by_name.items()
+    }
+    reported_cycles: set[tuple[str, ...]] = set()
+
+    def walk(node: str, path: list[str]) -> None:
+        for nxt in sorted(var_graph.get(node, ())):
+            if nxt in path:
+                cycle = path[path.index(nxt) :]
+                if len(cycle) < 2:
+                    continue  # self-reference is reported separately
+                start = cycle.index(min(cycle))
+                key = tuple(cycle[start:] + cycle[:start])
+                if key not in reported_cycles:
+                    reported_cycles.add(key)
+                    ids = tuple(str(variables_by_name[n].get("variableId", "")) for n in key)
+                    out.add(
+                        "variable_reference_cycle",
+                        "high",
+                        "confirmed",
+                        "Variables reference each other in a loop: "
+                        + " → ".join(f"{{{{{n}}}}}" for n in key + (key[0],))
+                        + ".",
+                        tuple(f"variableId={i}" for i in ids),
+                        "variable",
+                        ids,
+                        ", ".join(key),
+                    )
+            elif len(path) < 25:
+                walk(nxt, path + [nxt])
+
+    for start_name in sorted(var_graph):
+        walk(start_name, [start_name])
 
     # --- variables ---------------------------------------------------------
     for var in variables:
@@ -1179,6 +1379,9 @@ def analyze_container(
 
     # --- tags --------------------------------------------------------------
     tags_using_trigger: dict[str, list[str]] = {}
+    firing_tags_by_trigger: dict[str, list[Mapping[str, Any]]] = {}
+    trigger_names = {str(t.get("triggerId")): str(t.get("name", "")) for t in triggers}
+    trigger_names.update(BUILTIN_TRIGGER_IDS)
     history_triggers = {
         str(t.get("triggerId"))
         for t in triggers
@@ -1209,6 +1412,51 @@ def analyze_container(
         blocking = _id_list(tag, "blockingTriggerId", "blockingTriggerIds")
         paused = _is_true(tag.get("paused"))
         html = _param(tag, "html")
+        for trigger_id in firing:
+            firing_tags_by_trigger.setdefault(trigger_id, []).append(tag)
+        firing_option = str(tag.get("tagFiringOption", "ONCE_PER_EVENT")).upper()
+        repeatable = sorted(
+            t for t in firing if trigger_types.get(t, "") in _REPEATABLE_TRIGGER_TYPES
+        )
+        event_name_raw = _param(tag, "eventName")
+        if (
+            not paused
+            and firing_option == "ONCE_PER_LOAD"
+            and repeatable
+            and tag_type not in _GOOGLE_CONFIG_TYPES
+            and not (_PIXEL_BASE_RE.search(html) if isinstance(html, str) else False)
+            and not (isinstance(event_name_raw, str) and event_name_raw in _ONCE_NATURAL_EVENTS)
+        ):
+            out.add(
+                "tag_fires_once_per_page",
+                "medium",
+                "suspected",
+                f"Tag {name!r} fires once per page but its trigger(s) "
+                f"{', '.join(trigger_names.get(t, t) for t in repeatable)} can fire many times.",
+                base_ev + ("tagFiringOption=ONCE_PER_LOAD",),
+                "tag",
+                (tag_id,),
+                name,
+            )
+        if (
+            not paused
+            and isinstance(html, str)
+            and _PIXEL_BASE_RE.search(html)
+            and repeatable
+            and firing_option != "ONCE_PER_LOAD"
+        ):
+            out.add(
+                "pixel_base_code_repeats",
+                "medium",
+                "high-confidence",
+                f"Pixel base code in {name!r} runs on repeating trigger(s) "
+                f"{', '.join(trigger_names.get(t, t) for t in repeatable)} "
+                f"with firing option {firing_option}.",
+                base_ev + (f"tagFiringOption={firing_option}",),
+                "tag",
+                (tag_id,),
+                name,
+            )
 
         if not firing:
             out.add(
@@ -1328,7 +1576,9 @@ def analyze_container(
         # Custom (community / gallery) templates must ship with the container
         if tag_type.startswith("cvt_"):
             template_id = tag_type.rsplit("_", 1)[-1]
-            if template_id not in template_ids:
+            if template_id in templates_by_id:
+                _check_template_tag(out, tag, templates_by_id[template_id])
+            else:
                 out.add(
                     "custom_template_missing",
                     "high",
@@ -1527,6 +1777,162 @@ def analyze_container(
                         name,
                     )
 
+    # --- link / form triggers: wait for tags, validation -------------------
+    for trigger in triggers:
+        ttype = str(trigger.get("type", "")).upper()
+        if ttype not in {"LINK_CLICK", "FORM_SUBMISSION"}:
+            continue
+        tid = str(trigger.get("triggerId", ""))
+        tname = str(trigger.get("name", ""))
+        users = [t for t in firing_tags_by_trigger.get(tid, []) if not _is_true(t.get("paused"))]
+        if not users:
+            continue
+        if _is_true(_trigger_setting(trigger, "waitForTags")):
+            timeout = _trigger_setting(trigger, "waitForTagsTimeout")
+            try:
+                timeout_ms = int(str(timeout).strip()) if timeout not in (None, "") else 2000
+            except ValueError:
+                timeout_ms = 2000
+            if timeout_ms > 2000:
+                out.add(
+                    "wait_for_tags_timeout_long",
+                    "low",
+                    "confirmed",
+                    f"Trigger {tname!r} holds navigation for up to {timeout_ms} ms.",
+                    (f"triggerId={tid}", f"waitForTagsTimeout={timeout_ms}"),
+                    "trigger",
+                    (tid,),
+                    tname,
+                )
+        else:
+            fragile = [t for t in users if str(t.get("type", "")) not in _BEACON_TAG_TYPES]
+            if fragile:
+                names = ", ".join(repr(str(t.get("name", ""))) for t in fragile)
+                out.add(
+                    "click_trigger_no_wait_for_tags",
+                    "medium",
+                    "suspected",
+                    f"{ttype.replace('_', ' ').title()} trigger {tname!r} doesn't wait for tags; "
+                    f"{names} may be cut off when the page navigates.",
+                    (f"triggerId={tid}",) + tuple(f"tagId={t.get('tagId')}" for t in fragile),
+                    "trigger",
+                    (tid,),
+                    tname,
+                )
+        if ttype == "FORM_SUBMISSION" and not _is_true(
+            _trigger_setting(trigger, "checkValidation")
+        ):
+            out.add(
+                "form_trigger_no_validation_check",
+                "medium",
+                "high-confidence",
+                f"Form submission trigger {tname!r} fires even when the form is invalid.",
+                (f"triggerId={tid}", "checkValidation=false"),
+                "trigger",
+                (tid,),
+                tname,
+            )
+
+    # --- custom template code & permissions ---------------------------------
+    used_template_ids = {
+        str(t.get("type", "")).rsplit("_", 1)[-1]
+        for t in tags
+        if str(t.get("type", "")).startswith("cvt_")
+    }
+    for template_id, template in templates_by_id.items():
+        if template_id in used_template_ids:
+            _check_template_code(out, template)
+
+    # --- workspace & environments -------------------------------------------
+    if str(version.get("containerVersionId", "")).strip() == "0":
+        out.add(
+            "export_is_workspace_draft",
+            "informational",
+            "high-confidence",
+            "This export is a workspace draft (containerVersionId 0), not a published version.",
+            ("containerVersionId=0",),
+            "container",
+            (),
+            "",
+        )
+    env_list = _environment_list(environments)
+    user_envs = [n for n, kind in env_list if kind not in _NON_USER_ENVIRONMENT_TYPES]
+    env_names = {n for n, _ in env_list}
+    if env_list:
+        for var in variables:
+            if var.get("type") not in {"smm", "remm"}:
+                continue
+            source = _param(var, "input")
+            if not (isinstance(source, str) and _SINGLE_REF_RE.match(source)):
+                continue
+            if _SINGLE_REF_RE.match(source).group(1).strip() != "Environment Name":
+                continue
+            vid = str(var.get("variableId", ""))
+            vname = str(var.get("name", ""))
+            rows = _param(var, "map")
+            keys = [str(_map_entry(r).get("key")) for r in (rows if isinstance(rows, list) else [])]
+            has_default = _is_true(_param(var, "setDefaultValue"))
+            default = _param(var, "defaultValue") if has_default else None
+            for env in user_envs:
+                if env not in keys:
+                    fallback = (
+                        f"falls back to the default {default!r}"
+                        if has_default
+                        else "returns undefined"
+                    )
+                    out.add(
+                        "environment_not_mapped",
+                        "medium",
+                        "confirmed",
+                        f"Lookup {vname!r} has no row for environment {env!r}, so it {fallback}.",
+                        (f"variableId={vid}", f"environment={env}"),
+                        "variable",
+                        (vid,),
+                        vname,
+                    )
+            for key in keys:
+                if key not in env_names:
+                    out.add(
+                        "environment_lookup_unknown_row",
+                        "low",
+                        "confirmed",
+                        f"Lookup {vname!r} has a row for {key!r}, which is not an environment of "
+                        "this container.",
+                        (f"variableId={vid}", f"row={key}"),
+                        "variable",
+                        (vid,),
+                        vname,
+                    )
+    if user_envs:
+        id_sources = []
+        for tag in tags:
+            if _is_true(tag.get("paused")):
+                continue
+            ttype = str(tag.get("type", ""))
+            if ttype in _GOOGLE_CONFIG_TYPES:
+                id_sources.append((tag, _param(tag, "tagId") or _param(tag, "measurementId")))
+            elif ttype == "gaawe":
+                id_sources.append(
+                    (tag, _param(tag, "measurementIdOverride") or _param(tag, "measurementId"))
+                )
+        id_sources = [(t, v) for t, v in id_sources if isinstance(v, str) and v.strip()]
+        if id_sources and not any(is_environment_aware(v) for _, v in id_sources):
+            values = sorted(
+                {c.strip().upper() for _, v in id_sources for _, c in resolve_candidates(v)}
+            )
+            ids = tuple(str(t.get("tagId", "")) for t, _ in id_sources)
+            out.add(
+                "measurement_id_not_environment_aware",
+                "medium",
+                "suspected",
+                f"{len(ids)} Google/GA4 tag(s) send to {', '.join(values) or 'one ID'} in every "
+                f"environment, including {', '.join(repr(e) for e in user_envs)}.",
+                tuple(f"environment={e}" for e in user_envs) + tuple(f"tagId={i}" for i in ids),
+                "container",
+                ids,
+                "",
+            )
+
     if marketing_html_tags and not consent_configured:
         ids = tuple(t[0] for t in marketing_html_tags)
         out.add(
@@ -1601,6 +2007,154 @@ def analyze_container(
 
     rank = {sev: i for i, sev in enumerate(SEVERITY_ORDER)}
     return sorted(out.findings, key=lambda f: (rank.get(f.severity, 99), f.category, f.code))
+
+
+def _trigger_setting(trigger: Mapping[str, Any], key: str) -> Any:
+    """Trigger options are exported as top-level ``{"type":..,"value":..}``."""
+    value = trigger.get(key)
+    if isinstance(value, Mapping):
+        return value.get("value")
+    if value is not None:
+        return value
+    return _param(trigger, key)
+
+
+def _environment_list(environments: Any) -> list[tuple[str, str]]:
+    """Normalise environments to (name, type); type is lowercase GTM type."""
+    if environments is None:
+        return []
+    if isinstance(environments, Mapping):
+        environments = environments.get("environment", environments.get("environments", []))
+    result = []
+    for item in environments if isinstance(environments, list) else []:
+        if isinstance(item, str):
+            result.append((item, "user"))
+        elif isinstance(item, Mapping) and isinstance(item.get("name"), str):
+            result.append((item["name"], str(item.get("type", "user")).lower()))
+    return result
+
+
+def _template_sections(template: Mapping[str, Any]) -> dict[str, str]:
+    data = template.get("templateData")
+    if not isinstance(data, str):
+        return {}
+    parts = _TEMPLATE_SECTION_RE.split(data)
+    # parts = [preamble, NAME, body, NAME, body, ...]
+    return {parts[i]: parts[i + 1].strip() for i in range(1, len(parts) - 1, 2)}
+
+
+def _template_parameters(template: Mapping[str, Any]) -> list[Mapping[str, Any]] | None:
+    raw = _template_sections(template).get("TEMPLATE_PARAMETERS")
+    if raw is None:
+        return None
+    try:
+        params = json.loads(raw) if raw else []
+    except json.JSONDecodeError:
+        return None
+    flat: list[Mapping[str, Any]] = []
+
+    def visit(items: Any, conditional: bool) -> None:
+        for item in items if isinstance(items, list) else []:
+            if not isinstance(item, Mapping):
+                continue
+            cond = conditional or bool(item.get("enablingConditions"))
+            if item.get("type") != "GROUP" and isinstance(item.get("name"), str):
+                flat.append({**item, "_conditional": cond})
+            visit(item.get("subParams"), cond)
+
+    visit(params, False)
+    return flat
+
+
+def _check_template_tag(
+    out: _Collector, tag: Mapping[str, Any], template: Mapping[str, Any]
+) -> None:
+    declared = _template_parameters(template)
+    if declared is None:
+        return
+    tag_id = str(tag.get("tagId", ""))
+    name = str(tag.get("name", ""))
+    template_name = str(template.get("name", template.get("templateId", "")))
+    values = {
+        str(e.get("key")): e.get("value", e.get("list", e.get("map")))
+        for e in _raw_param_entries(tag)
+    }
+    declared_names = {str(p["name"]) for p in declared}
+    for param in declared:
+        validators = param.get("valueValidators") or []
+        required = any(isinstance(v, Mapping) and v.get("type") == "NON_EMPTY" for v in validators)
+        if not required or param.get("_conditional") or param.get("type") == "LABEL":
+            continue
+        value = values.get(str(param["name"]), param.get("defaultValue"))
+        if value in (None, "", []):
+            label = param.get("displayName") or param["name"]
+            out.add(
+                "custom_template_required_param_missing",
+                "high",
+                "confirmed",
+                f"Tag {name!r} leaves required field {label!r} of template {template_name!r} empty.",
+                (f"tagId={tag_id}", f"templateParameter={param['name']}"),
+                "tag",
+                (tag_id,),
+                name,
+            )
+    for key in sorted(values):
+        if key not in declared_names:
+            out.add(
+                "custom_template_unknown_param",
+                "low",
+                "confirmed",
+                f"Tag {name!r} sets {key!r}, which template {template_name!r} no longer defines.",
+                (f"tagId={tag_id}", f"parameter={key}"),
+                "tag",
+                (tag_id,),
+                name,
+            )
+
+
+def _check_template_code(out: _Collector, template: Mapping[str, Any]) -> None:
+    sections = _template_sections(template)
+    template_id = str(template.get("templateId", ""))
+    template_name = str(template.get("name", template_id))
+    code = sections.get("SANDBOXED_JS_FOR_WEB_TEMPLATE")
+    if code is not None and "gtmOnSuccess" not in code:
+        out.add(
+            "custom_template_no_success_callback",
+            "medium",
+            "confirmed",
+            f"Template {template_name!r} never calls data.gtmOnSuccess().",
+            (f"templateId={template_id}",),
+            "template",
+            (template_id,),
+            template_name,
+        )
+    raw = sections.get("WEB_PERMISSIONS")
+    if not raw:
+        return
+    try:
+        permissions = json.loads(raw)
+    except json.JSONDecodeError:
+        return
+    for entry in permissions if isinstance(permissions, list) else []:
+        instance = entry.get("instance", {}) if isinstance(entry, Mapping) else {}
+        key = instance.get("key", {}) if isinstance(instance, Mapping) else {}
+        public_id = key.get("publicId") if isinstance(key, Mapping) else None
+        if public_id not in _BROAD_PERMISSIONS:
+            continue
+        for param in instance.get("param", []) or []:
+            if not isinstance(param, Mapping) or param.get("key") != "allowedUrls":
+                continue
+            if "any" in set(_strings(param.get("value"))):
+                out.add(
+                    "custom_template_broad_permissions",
+                    "low",
+                    "confirmed",
+                    f"Template {template_name!r} may {public_id.replace('_', ' ')} to any URL.",
+                    (f"templateId={template_id}", f"permission={public_id}", "allowedUrls=any"),
+                    "template",
+                    (template_id,),
+                    template_name,
+                )
 
 
 def _closest(ref: str, candidates: list[str]) -> str | None:

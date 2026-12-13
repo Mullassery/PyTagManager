@@ -20,7 +20,11 @@ file is a release-oriented complement to it, not a duplicate.
   Custom JS mistakes, Custom HTML pitfalls, consent and PII risks, tag
   sequencing and schedules, trigger groups, unlimited timers, Google tags
   re-fired on History Change, missing custom templates, and Measurement IDs
-  resolved through Constants and Lookup/RegEx tables. Each finding carries a title, impact and fix steps
+  resolved through Constants and (nested) Lookup/RegEx tables, tag firing
+  options, link/form trigger "Wait for Tags" and "Check Validation",
+  workspace drafts and GTM environments (`--environments`), custom template
+  fields, success callbacks and permissions, and variable reference loops.
+  Each finding carries a title, impact and fix steps
   (`pytagmanager.gtm.EXPLANATIONS`); text output is grouped by severity, with
   `--brief`, `--min-severity` and `--fail-on`. Gap analysis in
   `docs/GTM_AUDIT.md`.

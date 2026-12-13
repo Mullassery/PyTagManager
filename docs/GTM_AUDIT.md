@@ -20,6 +20,7 @@ Options:
 | `--brief` | One line per finding (code, title, object, message). |
 | `--min-severity medium` | Hide findings below a severity. |
 | `--fail-on high` | Exit 1 if any finding is at or above that severity (CI gate). |
+| `--environments env.json` | GTM environments (the API's `environments.list` response, or a list of names). Turns on the environment checks below. |
 | `--format json` | Machine-readable; each finding has `title`, `impact`, `fix_steps`, `category`, `object_name`, plus a `summary` of counts by severity. |
 
 Findings are sorted most severe first. The wording lives in one catalog,
@@ -57,7 +58,12 @@ reported **9 false "missing trigger" errors**.
 | 14 | Tag sequencing, schedules and Ads conversion IDs were not inspected | A paused or deleted setup/cleanup tag, an expired schedule, or a missing Conversion ID/Label silently stopped data | `sequenced_tag_*`, `tag_schedule_expired`, `ads_conversion_missing_ids` |
 | 15 | Trigger groups, timers, History Change and custom templates were not inspected | Members of a trigger group were reported as unused (false positive); a group waiting on a deleted trigger, a timer with no limit (event flood), a Google tag re-fired on History Change (double SPA page views), and a tag whose custom template wasn't exported all went unreported | `trigger_group_missing_member`, `timer_trigger_unlimited`, `google_tag_on_history_change`, `custom_template_missing` |
 | 16 | Measurement IDs coming from a Lookup / RegEx table were not resolved | A staging or `UA-` ID in one row or in the default was never checked | Every row and the default are checked; the finding names the row |
-| 17 | Findings were printed in discovery order with a terse remediation line | Hard to see which problems mattered or what they broke | Severity-grouped output with Where / What's wrong / Why it matters / How to fix |
+| 17 | Tag firing options were ignored | A click/event tag set to "Once per page" silently dropped every interaction after the first; pixel base code on a repeating trigger re-initialised the pixel | `tag_fires_once_per_page`, `pixel_base_code_repeats` |
+| 18 | Link-click and form triggers' settings were ignored | Pixels and Custom HTML on a link/form trigger without "Wait for Tags" lost hits when the page navigated; long waits slowed the site; forms without "Check Validation" over-counted leads | `click_trigger_no_wait_for_tags`, `wait_for_tags_timeout_long`, `form_trigger_no_validation_check` |
+| 19 | Environments and workspaces were not considered | A workspace draft was audited as if it were live; staging/dev traffic went to the production property; `{{Environment Name}}` lookups missed environments or kept stale rows | `export_is_workspace_draft`, `measurement_id_not_environment_aware`, `environment_not_mapped`, `environment_lookup_unknown_row` |
+| 20 | Custom template parameters and code were not read | Empty required fields, values in fields the template no longer defines, templates that never call `data.gtmOnSuccess()`, and "any URL" permissions went unreported | `custom_template_required_param_missing`, `custom_template_unknown_param`, `custom_template_no_success_callback`, `custom_template_broad_permissions` |
+| 21 | Lookup tables nested in lookup tables were not followed, and loops between variables were not detected | A bad ID two tables deep was missed; variables that referenced each other in a loop silently returned undefined | Nested lookups followed up to 5 levels, with the full path in the finding; `variable_reference_cycle` |
+| 22 | Findings were printed in discovery order with a terse remediation line | Hard to see which problems mattered or what they broke | Severity-grouped output with Where / What's wrong / Why it matters / How to fix |
 
 After the rework, the clean container produces 0 findings and every planted
 mistake is reported.
@@ -69,7 +75,7 @@ mistake is reported.
 * **Clean container → zero findings.** Guards against false positives.
 * **Annotated container.** Each object's `notes` says `expect: code + code`;
   the test fails and lists any mistake that wasn't reported.
-* **50 single-mistake variants.** Each one applies one tagging error to the
+* **62 single-mistake variants.** Each one applies one tagging error to the
   clean container (hyphenated event name, 41-character name, `google_`
   prefix, auto-collected event, capitals, reserved and space-containing
   parameters, 26 parameters, literal email, PII via a variable, typo,
@@ -84,25 +90,34 @@ mistake is reported.
   schedule, missing or paused setup tag, Ads tag without a label, missing
   event name, trigger group with a deleted or no member, unlimited timer,
   Google tag on History Change, missing custom template, bad lookup-table
-  row, bad lookup-table default).
-* **11 negative variants.** Correct patterns that must stay silent:
+  row, bad lookup-table default, once-per-page click tag, pixel base code on
+  a repeating trigger, link trigger without wait, long wait, form without
+  validation, workspace draft, empty required template field, renamed
+  template field, template without `gtmOnSuccess`, any-URL template
+  permission, bad ID in a nested lookup, variable loop). Environment checks
+  have their own tests with an environments list: missing environment,
+  stale row, hard-coded ID.
+* **17 negative variants.** Correct patterns that must stay silent:
   `send_page_view=false` with a manual `page_view`, ecommerce read from the
   dataLayer, `document.write` with support enabled, a pixel that requires
   consent, Ads IDs from a Constant, a future schedule, a dynamic event name,
   trigger-group members, a timer with a limit, a custom template that is
-  exported, and a lookup table whose rows are all valid IDs.
+  exported, a lookup table whose rows are all valid IDs, a purchase tag set
+  to once per page, pixel base code once on All Pages, a link trigger that
+  waits 2 s, a validated form trigger, a fully filled template tag, a valid
+  nested lookup, and an environment lookup that covers every environment.
 * **Catalog coverage.** Every code in `EXPLANATIONS` must be exercised by a
   test and have a category.
 
 ## Known limits (not covered yet)
 
-* **Community templates** (`cvt_*`) and server-side containers: the audit
-  checks that the template is in the export, but doesn't interpret its
-  parameters beyond variable references.
+* **Custom templates**: required fields, unknown fields, the success
+  callback and URL permissions are checked. The template's sandboxed code
+  isn't run or otherwise analysed. Server-side containers aren't covered.
 * **Regex**: validated with Python `re` plus a check for RE2-unsupported
   constructs. That approximates RE2; it isn't RE2.
-* **Lookup tables** are resolved one level deep, for Measurement IDs only.
-  Nested lookups and other parameters aren't resolved.
+* **Lookup tables** are followed through nested tables (up to 5 levels),
+  for Measurement IDs only. Other parameters aren't resolved.
 * **SPA double page views** are detected statically only when the Google
   tag itself fires on History Change. A manual `page_view` tag on History
   Change combined with enhanced-measurement history tracking is configured
@@ -112,5 +127,11 @@ mistake is reported.
   consent checks only show that the configuration is missing.
 * PII detection uses names and patterns (`suspected` confidence). It flags
   likely cases; it can't prove a value is personal data.
-* Not checked yet: tag firing options (once per page vs unlimited), click
-  trigger "wait for tags", and environments/workspaces.
+* **Environments** come from an export plus an optional environments list.
+  Whether an environment is published, and which version it serves, needs
+  the GTM API and isn't checked. The "same ID everywhere" check is
+  `suspected`: GA4 data filters can separate test traffic too.
+* **Firing options**: "Once per page" on a repeating trigger is flagged as
+  `suspected`, because some tags do mean to count only the first
+  interaction. Naturally once-only events (purchase, sign_up, login,
+  generate_lead, …) are exempt.

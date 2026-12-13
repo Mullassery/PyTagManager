@@ -3264,7 +3264,17 @@ def gtm() -> None:
     help="Exit with status 1 when any finding is at or above this severity (for CI).",
 )
 @click.option("--brief", is_flag=True, help="One line per finding instead of full explanations.")
-def gtm_inspect(container_file, output_format, output, min_severity, fail_on, brief):
+@click.option(
+    "--environments",
+    "environments_file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="GTM environments JSON (API environments.list response, or a list of names) "
+    "to check that tags and lookups are environment-aware.",
+)
+def gtm_inspect(
+    container_file, output_format, output, min_severity, fail_on, brief, environments_file
+):
     """Explain likely GTM configuration faults from an exported container.
 
     Each finding says what is wrong, why it matters for your data, and how to
@@ -3272,7 +3282,13 @@ def gtm_inspect(container_file, output_format, output, min_severity, fail_on, br
     """
     document = load_container(container_file)
     rank = {sev: i for i, sev in enumerate(GTM_SEVERITY_ORDER)}
-    all_findings = analyze_container(document)
+    environments = None
+    if environments_file:
+        try:
+            environments = json.loads(environments_file.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise click.BadParameter(f"not valid JSON: {exc}", param_hint="--environments") from exc
+    all_findings = analyze_container(document, environments=environments)
     findings = [f for f in all_findings if rank.get(f.severity, 99) <= rank[min_severity]]
     summary = {sev: sum(1 for f in findings if f.severity == sev) for sev in GTM_SEVERITY_ORDER}
     payload = {
