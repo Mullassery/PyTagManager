@@ -55,7 +55,9 @@ reported **9 false "missing trigger" errors**.
 | 12 | Custom HTML was not inspected | JavaScript without `<script>`, hard-coded gtag/GA, nested GTM containers and `document.write` were not reported | `custom_html_*` |
 | 13 | No consent or privacy checks | Third-party pixels without a consent requirement, tracking tags on Consent Initialization, containers with no consent setup, and likely PII sent to GA4 were not reported | `marketing_tag_without_consent_check`, `tag_on_consent_init_trigger`, `no_consent_configuration`, `pii_in_ga4_parameter` |
 | 14 | Tag sequencing, schedules and Ads conversion IDs were not inspected | A paused or deleted setup/cleanup tag, an expired schedule, or a missing Conversion ID/Label silently stopped data | `sequenced_tag_*`, `tag_schedule_expired`, `ads_conversion_missing_ids` |
-| 15 | Findings were printed in discovery order with a terse remediation line | Hard to see which problems mattered or what they broke | Severity-grouped output with Where / What's wrong / Why it matters / How to fix |
+| 15 | Trigger groups, timers, History Change and custom templates were not inspected | Members of a trigger group were reported as unused (false positive); a group waiting on a deleted trigger, a timer with no limit (event flood), a Google tag re-fired on History Change (double SPA page views), and a tag whose custom template wasn't exported all went unreported | `trigger_group_missing_member`, `timer_trigger_unlimited`, `google_tag_on_history_change`, `custom_template_missing` |
+| 16 | Measurement IDs coming from a Lookup / RegEx table were not resolved | A staging or `UA-` ID in one row or in the default was never checked | Every row and the default are checked; the finding names the row |
+| 17 | Findings were printed in discovery order with a terse remediation line | Hard to see which problems mattered or what they broke | Severity-grouped output with Where / What's wrong / Why it matters / How to fix |
 
 After the rework, the clean container produces 0 findings and every planted
 mistake is reported.
@@ -67,7 +69,7 @@ mistake is reported.
 * **Clean container → zero findings.** Guards against false positives.
 * **Annotated container.** Each object's `notes` says `expect: code + code`;
   the test fails and lists any mistake that wasn't reported.
-* **43 single-mistake variants.** Each one applies one tagging error to the
+* **50 single-mistake variants.** Each one applies one tagging error to the
   clean container (hyphenated event name, 41-character name, `google_`
   prefix, auto-collected event, capitals, reserved and space-containing
   parameters, 26 parameters, literal email, PII via a variable, typo,
@@ -80,29 +82,35 @@ mistake is reported.
   HTML, nested GTM, `document.write`, pixel with no consent setup, pixel
   without consent when a CMP is present, tracking on Consent Init, expired
   schedule, missing or paused setup tag, Ads tag without a label, missing
-  event name).
-* **7 negative variants.** Correct patterns that must stay silent:
+  event name, trigger group with a deleted or no member, unlimited timer,
+  Google tag on History Change, missing custom template, bad lookup-table
+  row, bad lookup-table default).
+* **11 negative variants.** Correct patterns that must stay silent:
   `send_page_view=false` with a manual `page_view`, ecommerce read from the
   dataLayer, `document.write` with support enabled, a pixel that requires
-  consent, Ads IDs from a Constant, a future schedule, a dynamic event name.
+  consent, Ads IDs from a Constant, a future schedule, a dynamic event name,
+  trigger-group members, a timer with a limit, a custom template that is
+  exported, and a lookup table whose rows are all valid IDs.
 * **Catalog coverage.** Every code in `EXPLANATIONS` must be exercised by a
   test and have a category.
 
 ## Known limits (not covered yet)
 
-* **Community templates** (`cvt_*`) and server-side containers: their
-  parameters aren't interpreted, only scanned for variable references.
+* **Community templates** (`cvt_*`) and server-side containers: the audit
+  checks that the template is in the export, but doesn't interpret its
+  parameters beyond variable references.
 * **Regex**: validated with Python `re` plus a check for RE2-unsupported
   constructs. That approximates RE2; it isn't RE2.
-* **Lookup-table values** aren't resolved, so a staging Measurement ID
-  chosen by hostname isn't checked.
-* **SPA double page views** from a Google tag on both All Pages and History
-  Change aren't detected statically. Use `diagnose` (runtime
-  `duplicate_analytics_request`).
+* **Lookup tables** are resolved one level deep, for Measurement IDs only.
+  Nested lookups and other parameters aren't resolved.
+* **SPA double page views** are detected statically only when the Google
+  tag itself fires on History Change. A manual `page_view` tag on History
+  Change combined with enhanced-measurement history tracking is configured
+  in GA4, not GTM, so use `diagnose` (runtime `duplicate_analytics_request`).
 * **Consent timing** (a banner loading late, tags firing before a choice) is
   runtime behaviour: use `cmp audit` and the `ConsentTagAuditor`. The static
   consent checks only show that the configuration is missing.
 * PII detection uses names and patterns (`suspected` confidence). It flags
   likely cases; it can't prove a value is personal data.
 * Not checked yet: tag firing options (once per page vs unlimited), click
-  trigger "wait for tags", trigger groups, and environments/workspaces.
+  trigger "wait for tags", and environments/workspaces.

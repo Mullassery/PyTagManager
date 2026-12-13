@@ -282,6 +282,32 @@ EXPLANATIONS: dict[str, Explanation] = {
         "Remove the schedule or update the end date in Advanced Settings → Tag firing schedule.",
         "Delete the tag if the campaign is over.",
     ),
+    "trigger_group_missing_member": _x(
+        "Trigger group waits for a trigger that doesn't exist",
+        "A trigger group fires only after every member trigger has fired. A deleted member means the "
+        "group, and every tag on it, never fires.",
+        "Open the trigger group and re-add the intended triggers, or remove the stale reference.",
+    ),
+    "timer_trigger_unlimited": _x(
+        "Timer trigger has no limit",
+        "A timer without a limit keeps firing for as long as the page is open. Long sessions send "
+        "hundreds of events, inflate event counts and can hit GA4 quotas.",
+        "Set 'Limit' on the timer trigger (e.g. 1 for a single 'engaged 30s' event).",
+    ),
+    "google_tag_on_history_change": _x(
+        "Google tag also fires on History Change",
+        "Re-firing the Google tag on route changes sends page_view, and GA4 enhanced measurement already "
+        "sends page_view on browser history changes. Single-page apps then count each view twice.",
+        "Keep the Google tag on 'Initialization - All Pages' only.",
+        "Either rely on enhanced measurement ('page changes based on browser history events'), or turn "
+        "that off and send page_view from one dedicated GA4 event tag on History Change.",
+    ),
+    "custom_template_missing": _x(
+        "Tag uses a custom template that isn't in the container",
+        "The tag's template was not exported or was deleted. Importing this container fails, or the tag "
+        "cannot run.",
+        "Re-add the template from the Community Template Gallery (or re-import it), then re-export.",
+    ),
     "paused_tag": _x(
         "Tag is paused",
         "A paused tag sends nothing. If you expect its data, this is the reason it's missing.",
@@ -498,6 +524,8 @@ _CATEGORIES = {
         "trigger_regex_unsupported_syntax",
         "tag_on_consent_init_trigger",
         "tag_schedule_expired",
+        "trigger_group_missing_member",
+        "timer_trigger_unlimited",
         "paused_tag",
         "sequenced_tag_missing",
         "sequenced_tag_paused",
@@ -523,6 +551,7 @@ _CATEGORIES = {
         "ga4_too_many_parameters",
         "ga4_ecommerce_missing_params",
         "ga4_duplicate_page_view",
+        "google_tag_on_history_change",
         "ga4_event_missing_measurement_id",
         "invalid_measurement_id",
     },
@@ -537,6 +566,7 @@ _CATEGORIES = {
         "custom_html_hardcoded_analytics",
         "custom_html_nested_container",
         "custom_html_document_write",
+        "custom_template_missing",
     },
     "consent_privacy": {
         "marketing_tag_without_consent_check",
@@ -786,6 +816,9 @@ def analyze_container(
     tag_names = {str(t.get("tagId", "")): str(t.get("name", "")) for t in tags}
     tags_by_name = {str(t.get("name")): t for t in tags if isinstance(t.get("name"), str)}
     trigger_ids = {str(t.get("triggerId")) for t in triggers if t.get("triggerId") is not None}
+    template_ids = {
+        str(t.get("templateId")) for t in _items(version, "customTemplate") if t.get("templateId")
+    }
 
     def resolve_constant(value: Any) -> Any:
         if isinstance(value, str):
@@ -795,6 +828,35 @@ def analyze_container(
                 if var is not None and var.get("type") == "c":
                     return _param(var, "value")
         return value
+
+    def resolve_candidates(value: Any) -> list[tuple[str, str]]:
+        """Concrete values a parameter can take: literal, Constant, or every
+        output (and default) of a Lookup / RegEx table, one level deep."""
+        if not isinstance(value, str):
+            return []
+        match = _SINGLE_REF_RE.match(value)
+        if not match:
+            return [] if "{{" in value else [("", value)]
+        var = variables_by_name.get(match.group(1).strip())
+        if var is None:
+            return []
+        if var.get("type") == "c":
+            const = _param(var, "value")
+            return [(f"via {value}", const)] if isinstance(const, str) else []
+        if var.get("type") not in {"smm", "remm"}:
+            return []
+        result: list[tuple[str, str]] = []
+        rows = _param(var, "map")
+        for row in rows if isinstance(rows, list) else []:
+            data = _map_entry(row)
+            out_value = resolve_constant(data.get("value"))
+            if isinstance(out_value, str) and "{{" not in out_value:
+                result.append((f"via {value} when input is {data.get('key')!r}", out_value))
+        if _is_true(_param(var, "setDefaultValue")):
+            default = resolve_constant(_param(var, "defaultValue"))
+            if isinstance(default, str) and "{{" not in default:
+                result.append((f"via {value} default", default))
+        return result
 
     # --- duplicate names ---------------------------------------------------
     for kind, items, id_key, code, severity in (
@@ -986,6 +1048,62 @@ def analyze_container(
             )
 
     # --- triggers ----------------------------------------------------------
+    grouped_trigger_ids: dict[str, list[str]] = {}
+    for trigger in triggers:
+        if str(trigger.get("type", "")).upper() != "TRIGGER_GROUP":
+            continue
+        gid = str(trigger.get("triggerId", ""))
+        gname = str(trigger.get("name", ""))
+        members = [
+            str(v) for v in _strings(_param(trigger, "triggerIds")) if v != "TRIGGER_REFERENCE"
+        ]
+        for member in members:
+            grouped_trigger_ids.setdefault(member, []).append(gid)
+            if member not in trigger_ids and member not in BUILTIN_TRIGGER_IDS:
+                out.add(
+                    "trigger_group_missing_member",
+                    "high",
+                    "confirmed",
+                    f"Trigger group {gname!r} waits for trigger {member!r}, which does not exist, "
+                    "so the group can never complete.",
+                    (f"triggerId={gid}", f"memberTriggerId={member}"),
+                    "trigger",
+                    (gid,),
+                    gname,
+                )
+        if not members:
+            out.add(
+                "trigger_group_missing_member",
+                "high",
+                "confirmed",
+                f"Trigger group {gname!r} has no member triggers.",
+                (f"triggerId={gid}",),
+                "trigger",
+                (gid,),
+                gname,
+            )
+    for trigger in triggers:
+        if str(trigger.get("type", "")).upper() != "TIMER":
+            continue
+        tid = str(trigger.get("triggerId", ""))
+        tname = str(trigger.get("name", ""))
+        limit = trigger.get("limit")
+        limit_value = limit.get("value") if isinstance(limit, Mapping) else limit
+        if limit_value is None:
+            limit_value = _param(trigger, "limit")
+        if not str(limit_value or "").strip():
+            interval = trigger.get("interval")
+            interval_value = interval.get("value") if isinstance(interval, Mapping) else interval
+            out.add(
+                "timer_trigger_unlimited",
+                "medium",
+                "confirmed",
+                f"Timer trigger {tname!r} fires every {interval_value or '?'} ms with no limit.",
+                (f"triggerId={tid}", f"interval={interval_value}"),
+                "trigger",
+                (tid,),
+                tname,
+            )
     for trigger in triggers:
         tid = str(trigger.get("triggerId", ""))
         tname = str(trigger.get("name", ""))
@@ -1061,6 +1179,11 @@ def analyze_container(
 
     # --- tags --------------------------------------------------------------
     tags_using_trigger: dict[str, list[str]] = {}
+    history_triggers = {
+        str(t.get("triggerId"))
+        for t in triggers
+        if str(t.get("type", "")).upper() == "HISTORY_CHANGE"
+    }
     ga4_event_owners: dict[tuple[str, tuple[str, ...]], list[str]] = {}
     config_ids: dict[str, list[str]] = {}
     config_sends_page_view = False
@@ -1202,15 +1325,45 @@ def analyze_container(
                 name,
             )
 
+        # Custom (community / gallery) templates must ship with the container
+        if tag_type.startswith("cvt_"):
+            template_id = tag_type.rsplit("_", 1)[-1]
+            if template_id not in template_ids:
+                out.add(
+                    "custom_template_missing",
+                    "high",
+                    "confirmed",
+                    f"Tag {name!r} uses custom template {tag_type!r}, which is not in the container.",
+                    base_ev,
+                    "tag",
+                    (tag_id,),
+                    name,
+                )
+
         # Google tag / GA4 config
         if tag_type in _GOOGLE_CONFIG_TYPES:
             raw_id = _param(tag, "tagId") or _param(tag, "measurementId")
-            resolved = resolve_constant(raw_id)
-            if isinstance(resolved, str) and resolved and "{{" not in resolved:
-                normal = resolved.strip().upper()
-                if not _GOOGLE_TAG_ID_RE.fullmatch(resolved):
-                    _invalid_id(out, tag_id, name, raw_id, resolved)
-                config_ids.setdefault(normal, []).append(tag_id)
+            candidates = resolve_candidates(raw_id)
+            for via, resolved in candidates:
+                if resolved and not _GOOGLE_TAG_ID_RE.fullmatch(resolved):
+                    _invalid_id(out, tag_id, name, via, resolved)
+            if len(candidates) == 1 and candidates[0][1]:
+                config_ids.setdefault(candidates[0][1].strip().upper(), []).append(tag_id)
+            if not paused and history_triggers & set(firing):
+                out.add(
+                    "google_tag_on_history_change",
+                    "medium",
+                    "high-confidence",
+                    f"Google tag {name!r} also fires on a History Change trigger, so single-page "
+                    "route changes can send page_view twice.",
+                    base_ev
+                    + tuple(
+                        f"historyTriggerId={t}" for t in sorted(history_triggers & set(firing))
+                    ),
+                    "tag",
+                    (tag_id,),
+                    name,
+                )
             send_pv = _config_settings(tag).get("send_page_view")
             if not paused and not (
                 isinstance(send_pv, (str, bool)) and str(send_pv).strip().lower() == "false"
@@ -1238,7 +1391,6 @@ def analyze_container(
                     if event_name == "page_view" and not paused:
                         manual_page_view_tags.append((tag_id, name))
             raw_mid = _param(tag, "measurementIdOverride") or _param(tag, "measurementId")
-            resolved = resolve_constant(raw_mid)
             if not raw_mid or (isinstance(raw_mid, str) and not raw_mid.strip()):
                 out.add(
                     "ga4_event_missing_measurement_id",
@@ -1250,13 +1402,10 @@ def analyze_container(
                     (tag_id,),
                     name,
                 )
-            elif (
-                isinstance(resolved, str)
-                and "{{" not in resolved
-                and resolved.lower() != "none"
-                and not _GA4_ID_RE.fullmatch(resolved)
-            ):
-                _invalid_id(out, tag_id, name, raw_mid, resolved)
+            else:
+                for via, resolved in resolve_candidates(raw_mid):
+                    if resolved.lower() != "none" and not _GA4_ID_RE.fullmatch(resolved):
+                        _invalid_id(out, tag_id, name, via, resolved)
             params = _event_parameters(tag)
             _check_ga4_parameters(out, tag_id, name, params, variables_by_name)
             reads_datalayer_ecommerce = _is_true(_param(tag, "sendEcommerceData")) or bool(
@@ -1410,6 +1559,7 @@ def analyze_container(
         if (
             trigger_id
             and trigger_id not in tags_using_trigger
+            and trigger_id not in grouped_trigger_ids
             and not _is_true(trigger.get("paused"))
         ):
             out.add(
@@ -1460,8 +1610,8 @@ def _closest(ref: str, candidates: list[str]) -> str | None:
     return matches[0] if matches else None
 
 
-def _invalid_id(out: _Collector, tag_id: str, name: str, raw: Any, resolved: str) -> None:
-    via = f" (via {raw})" if raw != resolved else ""
+def _invalid_id(out: _Collector, tag_id: str, name: str, source: str, resolved: str) -> None:
+    via = f" ({source})" if source else ""
     note = ""
     if resolved.strip().upper().startswith("UA-"):
         note = " This is a Universal Analytics ID; UA no longer processes data."
@@ -1472,7 +1622,7 @@ def _invalid_id(out: _Collector, tag_id: str, name: str, raw: Any, resolved: str
         "high",
         "confirmed",
         f"Tag {name!r} uses malformed ID {resolved!r}{via}.{note}",
-        (f"tagId={tag_id}", f"value={resolved!r}") + ((f"source={raw}",) if via else ()),
+        (f"tagId={tag_id}", f"value={resolved!r}") + ((f"source={source}",) if source else ()),
         "tag",
         (tag_id,),
         name,

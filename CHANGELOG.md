@@ -18,7 +18,9 @@ file is a release-oriented complement to it, not a duplicate.
   fields, duplicate `page_view`, malformed/`UA-` Measurement IDs, Custom Event
   and regex trigger errors, disabled built-ins, dataLayer path/version and
   Custom JS mistakes, Custom HTML pitfalls, consent and PII risks, tag
-  sequencing and schedules. Each finding carries a title, impact and fix steps
+  sequencing and schedules, trigger groups, unlimited timers, Google tags
+  re-fired on History Change, missing custom templates, and Measurement IDs
+  resolved through Constants and Lookup/RegEx tables. Each finding carries a title, impact and fix steps
   (`pytagmanager.gtm.EXPLANATIONS`); text output is grouped by severity, with
   `--brief`, `--min-severity` and `--fail-on`. Gap analysis in
   `docs/GTM_AUDIT.md`.
@@ -26,7 +28,8 @@ file is a release-oriented complement to it, not a duplicate.
 ### Fixed
 
 - `gtm inspect` no longer reports GTM's built-in triggers (All Pages,
-  Initialization, Consent Initialization) as missing, reads nested GA4
+  Initialization, Consent Initialization) as missing, counts trigger-group
+  members as used, reads nested GA4
   parameters, counts blocking triggers as used, matches variable names
   exactly, and only reports duplicate Measurement IDs across Google tags.
 

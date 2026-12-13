@@ -403,6 +403,100 @@ def _m_pii_via_variable(d):
     _event_rows(_tag(d, "11")).append(_row("customer", "{{DLV - customer}}"))
 
 
+def _trigger_group(trigger_id: str, members: list[str]) -> dict:
+    return {
+        "triggerId": trigger_id,
+        "name": f"Group {trigger_id}",
+        "type": "TRIGGER_GROUP",
+        "parameter": [
+            {
+                "type": "LIST",
+                "key": "triggerIds",
+                "list": [{"type": "TRIGGER_REFERENCE", "value": m} for m in members],
+            }
+        ],
+    }
+
+
+def _lookup_id_variable(d, rows: dict[str, str], default: str | None = None) -> None:
+    params = [
+        {"type": "TEMPLATE", "key": "input", "value": "{{Page Hostname}}"},
+        {
+            "type": "LIST",
+            "key": "map",
+            "list": [
+                {
+                    "type": "MAP",
+                    "map": [
+                        {"type": "TEMPLATE", "key": "key", "value": k},
+                        {"type": "TEMPLATE", "key": "value", "value": v},
+                    ],
+                }
+                for k, v in rows.items()
+            ],
+        },
+    ]
+    if default is not None:
+        params += [
+            {"type": "BOOLEAN", "key": "setDefaultValue", "value": "true"},
+            {"type": "TEMPLATE", "key": "defaultValue", "value": default},
+        ]
+    d["containerVersion"]["variable"].append(
+        {"variableId": "50", "name": "LT - GA4 ID", "type": "smm", "parameter": params}
+    )
+    _set_param(_tag(d, "10"), "tagId", "{{LT - GA4 ID}}")
+
+
+def _m_trigger_group_deleted_member(d):
+    d["containerVersion"]["trigger"].append(_trigger_group("60", ["20", "777"]))
+    _tag(d, "12")["firingTriggerId"] = ["60"]
+
+
+def _m_trigger_group_empty(d):
+    d["containerVersion"]["trigger"].append(_trigger_group("60", []))
+    _tag(d, "12")["firingTriggerId"] = ["60"]
+
+
+def _m_timer_unlimited(d):
+    d["containerVersion"]["trigger"].append(
+        {
+            "triggerId": "61",
+            "name": "Timer 5s",
+            "type": "TIMER",
+            "interval": {"type": "TEMPLATE", "value": "5000"},
+            "limit": {"type": "TEMPLATE", "value": ""},
+        }
+    )
+    _tag(d, "12")["firingTriggerId"] = ["61"]
+
+
+def _m_google_tag_on_history_change(d):
+    d["containerVersion"]["trigger"].append(
+        {"triggerId": "62", "name": "History Change", "type": "HISTORY_CHANGE"}
+    )
+    _tag(d, "10")["firingTriggerId"].append("62")
+
+
+def _m_custom_template_missing(d):
+    d["containerVersion"]["tag"].append(
+        {
+            "tagId": "15",
+            "name": "Vendor - pixel",
+            "type": "cvt_KDDGR_77",
+            "parameter": [],
+            "firingTriggerId": ["2147479553"],
+        }
+    )
+
+
+def _m_lookup_table_bad_id_row(d):
+    _lookup_id_variable(d, {"www.example.com": "G-CLEAN1234", "staging.example.com": "UA-999-1"})
+
+
+def _m_lookup_table_bad_default(d):
+    _lookup_id_variable(d, {"www.example.com": "G-CLEAN1234"}, default="G-clean1234 ")
+
+
 MUTATIONS = [
     (_m_event_name_missing, "ga4_event_missing_name"),
     (_m_event_name_hyphen, "ga4_event_name_invalid"),
@@ -447,6 +541,13 @@ MUTATIONS = [
     (_m_setup_tag_missing, "sequenced_tag_missing"),
     (_m_setup_tag_paused, "sequenced_tag_paused"),
     (_m_ads_missing_label, "ads_conversion_missing_ids"),
+    (_m_trigger_group_deleted_member, "trigger_group_missing_member"),
+    (_m_trigger_group_empty, "trigger_group_missing_member"),
+    (_m_timer_unlimited, "timer_trigger_unlimited"),
+    (_m_google_tag_on_history_change, "google_tag_on_history_change"),
+    (_m_custom_template_missing, "custom_template_missing"),
+    (_m_lookup_table_bad_id_row, "invalid_measurement_id"),
+    (_m_lookup_table_bad_default, "invalid_measurement_id"),
 ]
 
 
@@ -478,6 +579,16 @@ def test_typo_gets_a_closest_match_hint():
         f for f in analyze_container(doc, now_ms=NOW_MS) if f.code == "unresolved_variable"
     )
     assert "Did you mean {{DLV - ecommerce.value}}?" in finding.message
+
+
+def test_lookup_table_finding_names_the_offending_row():
+    doc = _load("clean_container.json")
+    _m_lookup_table_bad_id_row(doc)
+    finding = next(
+        f for f in analyze_container(doc, now_ms=NOW_MS) if f.code == "invalid_measurement_id"
+    )
+    assert "'staging.example.com'" in finding.message
+    assert "Universal Analytics" in finding.message
 
 
 def test_bad_datalayer_path_suggests_dot_notation():
@@ -583,6 +694,42 @@ def _negative_dynamic_event_name(d):
     _set_param(_tag(d, "12"), "eventName", "{{DLV - event}}")
 
 
+def _negative_trigger_group_members_count_as_used(d):
+    d["containerVersion"]["trigger"].append(
+        {
+            "triggerId": "63",
+            "name": "Scroll 50",
+            "type": "SCROLL_DEPTH",
+        }
+    )
+    d["containerVersion"]["trigger"].append(_trigger_group("60", ["22", "63"]))
+    _tag(d, "12")["firingTriggerId"] = ["60"]
+
+
+def _negative_timer_with_limit(d):
+    d["containerVersion"]["trigger"].append(
+        {
+            "triggerId": "61",
+            "name": "Engaged 30s",
+            "type": "TIMER",
+            "interval": {"type": "TEMPLATE", "value": "30000"},
+            "limit": {"type": "TEMPLATE", "value": "1"},
+        }
+    )
+    _tag(d, "12")["firingTriggerId"].append("61")
+
+
+def _negative_custom_template_present(d):
+    d["containerVersion"]["customTemplate"] = [{"templateId": "77", "name": "Vendor pixel"}]
+    _m_custom_template_missing(d)
+
+
+def _negative_lookup_table_valid_ids(d):
+    _lookup_id_variable(
+        d, {"www.example.com": "G-CLEAN1234", "staging.example.com": "G-STAGE999"}, "G-CLEAN1234"
+    )
+
+
 NEGATIVES = [
     _negative_send_page_view_disabled,
     _negative_ecommerce_from_datalayer,
@@ -591,6 +738,10 @@ NEGATIVES = [
     _negative_ads_ids_from_constant,
     _negative_future_schedule,
     _negative_dynamic_event_name,
+    _negative_trigger_group_members_count_as_used,
+    _negative_timer_with_limit,
+    _negative_custom_template_present,
+    _negative_lookup_table_valid_ids,
 ]
 
 
