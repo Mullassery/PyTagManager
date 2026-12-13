@@ -111,7 +111,7 @@ pytagmanager gtm-plan --generated gtm.json --container GTM-XXXXXXX --credentials
 
 ### GTM container analysis
 
-`gtm inspect` works on an exported JSON/YAML container and reports deterministic findings such as tags with no firing trigger, dangling trigger references, duplicate names, undefined `{{variable}}` references, GA4 event tags missing an event name, duplicate delivery on the same trigger set, and unused or paused tags.
+`gtm inspect` works on an exported JSON/YAML container and reports deterministic findings across triggering (missing/dangling/self-blocking triggers, blank or space-padded Custom Event names, broken or RE2-unsupported regex, expired schedules, broken tag sequencing), variables (undefined or misspelled references with a "did you mean" hint, built-ins that are not enabled, bracket-syntax dataLayer paths, Data Layer v1, invalid Custom JS, lookup tables without a default), GA4 data quality (invalid/reserved/capitalised event and parameter names, missing ecommerce fields, duplicate `page_view`, malformed or `UA-` Measurement IDs), duplication, Custom HTML (missing `<script>`, hard-coded gtag, nested containers, `document.write`) and consent/privacy (pixels without a consent requirement, tracking on Consent Initialization, likely PII sent to GA4). Every finding says what is wrong, why it matters, and how to fix it; `--fail-on high` makes it a CI gate. See [`docs/GTM_AUDIT.md`](docs/GTM_AUDIT.md).
 
 `gtm-plan` compares a generated container against the **live** container and reports what would be added, already exists, or conflicts. It is read-only. `gtm import` creates a draft revision and never activates it; unsupported trigger conditions and variable types are reported instead of silently reinterpreted.
 

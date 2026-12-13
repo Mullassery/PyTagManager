@@ -25,6 +25,7 @@ from pytagmanager.gtm import (
     payload_to_gtm,
     write_container,
 )
+from pytagmanager.gtm.audit import SEVERITY_ORDER as GTM_SEVERITY_ORDER
 from pytagmanager.intent.ollama_classifier import (
     DEFAULT_OLLAMA_BASE_URL,
     DEFAULT_OLLAMA_MODEL,
@@ -3249,40 +3250,94 @@ def gtm() -> None:
 @click.argument("container_file", type=click.Path(exists=True, dir_okay=False, path_type=Path))
 @click.option("--format", "output_format", type=click.Choice(["text", "json"]), default="text")
 @click.option("-o", "--output", type=click.Path(dir_okay=False, path_type=Path), default=None)
-def gtm_inspect(container_file, output_format, output):
-    """Explain likely GTM configuration faults from an exported container."""
+@click.option(
+    "--min-severity",
+    type=click.Choice(list(GTM_SEVERITY_ORDER)),
+    default="informational",
+    show_default=True,
+    help="Hide findings below this severity.",
+)
+@click.option(
+    "--fail-on",
+    type=click.Choice(list(GTM_SEVERITY_ORDER)),
+    default=None,
+    help="Exit with status 1 when any finding is at or above this severity (for CI).",
+)
+@click.option("--brief", is_flag=True, help="One line per finding instead of full explanations.")
+def gtm_inspect(container_file, output_format, output, min_severity, fail_on, brief):
+    """Explain likely GTM configuration faults from an exported container.
+
+    Each finding says what is wrong, why it matters for your data, and how to
+    fix it in GTM. Findings are ordered most severe first.
+    """
     document = load_container(container_file)
-    findings = analyze_container(document)
+    rank = {sev: i for i, sev in enumerate(GTM_SEVERITY_ORDER)}
+    all_findings = analyze_container(document)
+    findings = [f for f in all_findings if rank.get(f.severity, 99) <= rank[min_severity]]
+    summary = {sev: sum(1 for f in findings if f.severity == sev) for sev in GTM_SEVERITY_ORDER}
     payload = {
         "container_file": str(container_file),
         "finding_count": len(findings),
+        "summary": summary,
         "findings": [finding.to_dict() for finding in findings],
     }
     if output_format == "json":
         text = json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False)
-        if output:
-            output.write_text(text + "\n", encoding="utf-8")
-        else:
-            click.echo(text)
-        return
+    else:
+        text = _render_gtm_findings(findings, brief=brief)
     if output:
-        output.write_text(_render_gtm_findings(findings) + "\n", encoding="utf-8")
-        return
-    click.echo(_render_gtm_findings(findings))
+        output.write_text(text + "\n", encoding="utf-8")
+    else:
+        click.echo(text)
+    if fail_on and any(rank.get(f.severity, 99) <= rank[fail_on] for f in findings):
+        raise SystemExit(1)
 
 
-def _render_gtm_findings(findings) -> str:
+def _render_gtm_findings(findings, *, brief: bool = False) -> str:
     if not findings:
-        return "No deterministic GTM configuration findings."
-    lines = [f"{len(findings)} GTM configuration finding(s):"]
-    for finding in findings:
-        lines.append(
-            f"[{finding.severity.upper()}/{finding.confidence}] {finding.code}: {finding.message}"
-        )
-        for evidence in finding.evidence:
-            lines.append(f"  evidence: {evidence}")
-        lines.append(f"  remediation: {finding.remediation}")
-    return "\n".join(lines)
+        return "No GTM configuration problems found."
+    counts = [
+        f"{n} {sev}"
+        for sev in GTM_SEVERITY_ORDER
+        if (n := sum(1 for f in findings if f.severity == sev))
+    ]
+    lines = [f"GTM audit: {len(findings)} finding(s) - {', '.join(counts)}", ""]
+    number = 0
+    for sev in GTM_SEVERITY_ORDER:
+        group = [f for f in findings if f.severity == sev]
+        if not group:
+            continue
+        lines.append(f"== {sev.upper()} ({len(group)}) " + "=" * max(0, 50 - len(sev)))
+        for finding in group:
+            number += 1
+            where = (
+                f"{finding.object_type} {finding.object_name!r}"
+                if finding.object_name
+                else finding.object_type
+            )
+            if brief:
+                lines.append(
+                    f"{number:>3}. [{finding.code}] {finding.title} - {where}: {finding.message}"
+                )
+                continue
+            lines.append(f"{number:>3}. {finding.title}")
+            lines.append(
+                f"     Where:          {where}  [{finding.code} | {finding.category} | {finding.confidence}]"
+            )
+            lines.append(f"     What's wrong:   {finding.message}")
+            if finding.impact:
+                lines.append(f"     Why it matters: {finding.impact}")
+            steps = finding.fix_steps
+            if len(steps) == 1:
+                lines.append(f"     How to fix:     {steps[0]}")
+            else:
+                lines.append("     How to fix:")
+                lines.extend(f"       {i}. {step}" for i, step in enumerate(steps, 1))
+            lines.append(f"     Evidence:       {', '.join(finding.evidence)}")
+            lines.append("")
+        if brief:
+            lines.append("")
+    return "\n".join(lines).rstrip()
 
 
 @gtm.command("export")

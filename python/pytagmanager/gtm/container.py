@@ -11,7 +11,6 @@ import copy
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +20,6 @@ from pytagmanager.control.ids import utc_now
 
 _REF_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 _PATH_RE = re.compile(r"^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$")
-_GA_MEASUREMENT_RE = re.compile(r"^G-[A-Z0-9]{4,}$")
 
 _TRIGGER_MAP = {
     "PAGEVIEW": "page_view",
@@ -40,6 +38,7 @@ _TAG_MAP = {
 }
 _TAG_REVERSE = {value: key for key, value in _TAG_MAP.items()}
 
+# Built-in variable names the importer accepts without a matching variable.
 _BUILTIN_VARIABLES = {
     "Page URL",
     "Page Path",
@@ -59,30 +58,6 @@ _BUILTIN_VARIABLES = {
     "HTML ID",
     "Event Name",
 }
-
-
-@dataclass(frozen=True)
-class GtmFinding:
-    code: str
-    severity: str
-    confidence: str
-    message: str
-    evidence: tuple[str, ...]
-    remediation: str
-    object_type: str
-    object_ids: tuple[str, ...] = ()
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "code": self.code,
-            "severity": self.severity,
-            "confidence": self.confidence,
-            "message": self.message,
-            "evidence": list(self.evidence),
-            "remediation": self.remediation,
-            "object_type": self.object_type,
-            "object_ids": list(self.object_ids),
-        }
 
 
 def _load_yaml(text: str) -> Any:
@@ -217,205 +192,6 @@ def _event_trigger_conditions(trigger: Mapping[str, Any]) -> dict[str, Any]:
         if conditions:
             return {"op": "all", "conditions": conditions}
     return {"op": "all", "conditions": []}
-
-
-def analyze_container(document: Mapping[str, Any]) -> list[GtmFinding]:
-    version = _version(document)
-    tags = _items(version, "tag")
-    triggers = _items(version, "trigger")
-    variables = _items(version, "variable")
-    builtins = {
-        str(item.get("type"))
-        for item in _items(version, "builtInVariable")
-        if isinstance(item.get("type"), str)
-    }
-    variable_names = {str(item.get("name")) for item in variables if item.get("name") is not None}
-    known_refs = {name.replace("_", " ") for name in variable_names} | _BUILTIN_VARIABLES | builtins
-    findings: list[GtmFinding] = []
-
-    tag_names: dict[str, list[str]] = {}
-    trigger_names: dict[str, list[str]] = {}
-    for tag in tags:
-        name = str(tag.get("name", "")).casefold()
-        if name:
-            tag_names.setdefault(name, []).append(str(tag.get("tagId", "")))
-    for trigger in triggers:
-        name = str(trigger.get("name", "")).casefold()
-        if name:
-            trigger_names.setdefault(name, []).append(str(trigger.get("triggerId", "")))
-    for name, ids in tag_names.items():
-        if len(ids) > 1:
-            findings.append(
-                GtmFinding(
-                    "duplicate_tag_name",
-                    "medium",
-                    "confirmed",
-                    f"Multiple tags share the name {name!r}.",
-                    tuple(f"tagId={item}" for item in ids),
-                    "Give each tag a unique name before editing so reviews and exports are unambiguous.",
-                    "tag",
-                    tuple(ids),
-                )
-            )
-    for name, ids in trigger_names.items():
-        if len(ids) > 1:
-            findings.append(
-                GtmFinding(
-                    "duplicate_trigger_name",
-                    "low",
-                    "confirmed",
-                    f"Multiple triggers share the name {name!r}.",
-                    tuple(f"triggerId={item}" for item in ids),
-                    "Rename or consolidate duplicate triggers; verify no tag depends on both.",
-                    "trigger",
-                    tuple(ids),
-                )
-            )
-
-    {str(tag.get("tagId")): tag for tag in tags if tag.get("tagId") is not None}
-    trigger_ids = {str(trigger.get("triggerId")) for trigger in triggers}
-    tags_using_trigger: dict[str, list[str]] = {}
-    ga4_event_owners: dict[tuple[str, str], list[str]] = {}
-    measurements: dict[str, list[str]] = {}
-
-    for tag in tags:
-        tag_id = str(tag.get("tagId", ""))
-        firing = tag.get("firingTriggerId", tag.get("firingTriggerIds", []))
-        if not isinstance(firing, list):
-            firing = [firing] if firing else []
-        if not firing:
-            findings.append(
-                GtmFinding(
-                    "tag_without_trigger",
-                    "high",
-                    "confirmed",
-                    f"Tag {tag.get('name')!r} has no firing trigger and cannot fire.",
-                    (f"tagId={tag_id}", f"type={tag.get('type')}"),
-                    "Attach the intended trigger after confirming the expected event or page condition.",
-                    "tag",
-                    (tag_id,),
-                )
-            )
-        for trigger_id in firing:
-            key = str(trigger_id)
-            tags_using_trigger.setdefault(key, []).append(tag_id)
-            if key not in trigger_ids:
-                findings.append(
-                    GtmFinding(
-                        "dangling_trigger_reference",
-                        "high",
-                        "confirmed",
-                        f"Tag {tag.get('name')!r} references missing trigger {key!r}.",
-                        (f"tagId={tag_id}", f"triggerId={key}"),
-                        "Restore or remove the missing trigger reference; re-import and validate the container.",
-                        "tag",
-                        (tag_id,),
-                    )
-                )
-        if bool(tag.get("paused")):
-            findings.append(
-                GtmFinding(
-                    "paused_tag",
-                    "informational",
-                    "confirmed",
-                    f"Tag {tag.get('name')!r} is paused.",
-                    (f"tagId={tag_id}",),
-                    "Confirm the pause is intentional; a paused tag will not explain missing events.",
-                    "tag",
-                    (tag_id,),
-                )
-            )
-        params = _params(tag)
-        unresolved = sorted(
-            ref for ref in _refs(params) if ref not in known_refs and ref not in builtins
-        )
-        for ref in unresolved:
-            findings.append(
-                GtmFinding(
-                    "unresolved_variable",
-                    "high",
-                    "high-confidence",
-                    f"Tag {tag.get('name')!r} references undefined variable {{{{{ref}}}}}.",
-                    (f"tagId={tag_id}", f"variable={ref}"),
-                    f"Create the GTM variable {ref!r}, fix the reference spelling, or remove the parameter.",
-                    "tag",
-                    (tag_id,),
-                )
-            )
-        tag_type = str(tag.get("type", ""))
-        event_name = params.get("eventName", params.get("event"))
-        if tag_type == "gaawe":
-            if not event_name:
-                findings.append(
-                    GtmFinding(
-                        "ga4_event_missing_name",
-                        "high",
-                        "confirmed",
-                        f"GA4 event tag {tag.get('name')!r} has no eventName parameter.",
-                        (f"tagId={tag_id}",),
-                        "Set the GA4 event name or replace the tag with the intended event configuration.",
-                        "tag",
-                        (tag_id,),
-                    )
-                )
-            elif isinstance(event_name, str):
-                key = (str(event_name), str(firing))
-                ga4_event_owners.setdefault(key, []).append(tag_id)
-        measurement = (
-            params.get("measurementId")
-            or params.get("measurementIdOverride")
-            or params.get("tagId")
-        )
-        if isinstance(measurement, str) and _GA_MEASUREMENT_RE.fullmatch(measurement):
-            measurements.setdefault(measurement, []).append(tag_id)
-
-    for trigger in triggers:
-        trigger_id = str(trigger.get("triggerId", ""))
-        if trigger_id and trigger_id not in tags_using_trigger and not bool(trigger.get("paused")):
-            findings.append(
-                GtmFinding(
-                    "trigger_without_tag",
-                    "low",
-                    "confirmed",
-                    f"Trigger {trigger.get('name')!r} is not used by any tag.",
-                    (f"triggerId={trigger_id}", f"type={trigger.get('type')}"),
-                    "Remove unused triggers only after confirming no intended tag is missing.",
-                    "trigger",
-                    (trigger_id,),
-                )
-            )
-
-    for (event_name, _firing), owners in ga4_event_owners.items():
-        if len(owners) > 1:
-            findings.append(
-                GtmFinding(
-                    "duplicate_ga4_event_delivery",
-                    "high",
-                    "high-confidence",
-                    f"Multiple GA4 event tags send {event_name!r} on the same trigger set.",
-                    tuple(f"tagId={item}" for item in owners),
-                    "Consolidate the tags or give them distinct triggers; otherwise the same event may be sent twice.",
-                    "tag",
-                    tuple(owners),
-                )
-            )
-    for measurement, owners in measurements.items():
-        unique = sorted(set(owners))
-        if len(unique) > 1:
-            findings.append(
-                GtmFinding(
-                    "duplicate_measurement_id",
-                    "medium",
-                    "high-confidence",
-                    f"Measurement ID {measurement!r} is configured on multiple tags.",
-                    tuple(f"tagId={item}" for item in unique),
-                    "Confirm the duplication is intentional, then consolidate shared configuration.",
-                    "tag",
-                    tuple(unique),
-                )
-            )
-
-    return findings
 
 
 def _gtm_trigger_type(value: str) -> str:

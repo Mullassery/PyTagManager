@@ -85,8 +85,10 @@ def test_analysis_finds_duplicates_unused_and_unresolved():
         "unresolved_variable",
         "trigger_without_tag",
         "duplicate_ga4_event_delivery",
-        "duplicate_measurement_id",
     } <= codes
+    # Event tags sharing a Measurement ID is the normal pattern; only Google
+    # tags (config) that duplicate an ID are reported.
+    assert "duplicate_measurement_id" not in codes
     for finding in findings:
         assert finding.severity in {
             "critical",

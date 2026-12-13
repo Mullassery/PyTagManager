@@ -12,6 +12,24 @@ file is a release-oriented complement to it, not a duplicate.
 
 ## [Unreleased]
 
+### Added
+
+- `gtm inspect` audits many more tagging mistakes: GA4 naming rules, ecommerce
+  fields, duplicate `page_view`, malformed/`UA-` Measurement IDs, Custom Event
+  and regex trigger errors, disabled built-ins, dataLayer path/version and
+  Custom JS mistakes, Custom HTML pitfalls, consent and PII risks, tag
+  sequencing and schedules. Each finding carries a title, impact and fix steps
+  (`pytagmanager.gtm.EXPLANATIONS`); text output is grouped by severity, with
+  `--brief`, `--min-severity` and `--fail-on`. Gap analysis in
+  `docs/GTM_AUDIT.md`.
+
+### Fixed
+
+- `gtm inspect` no longer reports GTM's built-in triggers (All Pages,
+  Initialization, Consent Initialization) as missing, reads nested GA4
+  parameters, counts blocking triggers as used, matches variable names
+  exactly, and only reports duplicate Measurement IDs across Google tags.
+
 ### Changed
 
 - The Squid-CRM findings contract is named after its repository: CLI
