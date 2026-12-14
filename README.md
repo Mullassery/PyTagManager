@@ -154,6 +154,45 @@ The differentiator is isolation: block one script — or a class such as `ads`/`
 
 `lighthouse-ci` runs independent audits, keeps failures instead of dropping them, reports medians/ranges, and only fails against explicit budgets you provide.
 
+### One audit across the family: URLs, content, browser tags, server-side tags, performance
+
+```
+MudFish  ->  QuillSift  ->  PyTagManager     ->  PyTagShield           (+ Lighthouse CI)
+URLs         content        browser tagging      server-side tagging      performance
+```
+
+```bash
+pytagmanager site-audit https://shop.example --max-pages 10 \
+  --snapshot-store ./audits \                    # MudFish: page history; reruns revalidate
+  --web-container web.json --server-tags server-tags.json \   # PyTagShield: pytagshield-server --manifest --sgtm server.json
+  --data-check-model llama3.1 --data-check-cache ./checks \   # QuillSift (optional)
+  --lighthouse-runs 3 --lighthouse-budget lcp_ms=2500 \      # Lighthouse CI (optional)
+  --previous last.json --json-out today.json --markdown-out today.md --fail-on high
+```
+
+Its purpose is to put clear tagging issues in front of the people who fix them. The report
+opens with an **overview** (what is possible on these pages, what is done, what is not done
+correctly), then **since the last audit** (fixed, still open, new, reopened), then the
+**tagging issues** in four groups:
+
+| Group | Examples |
+| --- | --- |
+| Missing tags | Pages or funnel steps that send nothing, a product page without `view_item`, a confirmation page without `purchase`, a tag that fires at desktop but not mobile, clicks or regions (header, menu, footer) with no tracking, tags that stopped since the last audit |
+| Too many tags | Several GA4 measurement ids on a page, a GTM container loaded twice, `page_view` sent twice, Universal Analytics code still sending, test events in production, unapproved vendors |
+| Conflicting tags | The browser and server-side GTM sending the same GA4 id, gtag.js and GTM configuring one id, the client or session id changing between product and checkout, the payment provider as the thank-you page's referrer, shown and tracked prices disagreeing |
+| Tag present but not configured | A purchase without value, currency or items, a value read before it was set, `undefined` values, GA4 naming limits, fragile CSS / text / div triggers, ecommerce data scraped from the page, outliers that inflate engagement or revenue |
+
+Security (passive: no attack traffic), SEO (QuillSift's content parse), URLs (pages and
+subdomains the sitemap does not list) and performance (Lighthouse CI) follow as other findings.
+
+Useful options: `--viewport desktop --viewport mobile` (compare viewports), `--click` (click a
+sample of elements per page region), `--order-url` (a test order's thank-you page),
+`--funnel-add-to-cart`, `--funnel-step NAME=URL`, `--approved-vendors FILE`,
+`--sgtm-container server.json` (with PyTagShield: overlap and container lint).
+
+How each piece of evidence is gathered, and how the report is laid out:
+[docs/SITE_AUDIT.md](docs/SITE_AUDIT.md).
+
 ### Repeat audits: snapshots and tracking-data checks
 
 Most tracking work means crawling the same pages again and again: after every release, every container publish, every night. Two opt-in additions make that cheaper and more informative. Neither changes anything unless you ask for it.
@@ -327,7 +366,8 @@ Part of the Mullassery open-source family — PyTagManager sits at the tagging/i
 
 - [MudFish](https://github.com/Mullassery/MudFish) — the crawling engine PyTagManager is built on; audits recorded with `--snapshot-store` are standard MudFish snapshot stores (`mudfish diff` reads them)
 - [QuillSift](https://github.com/Mullassery/QuillSift) — optional (`pytagmanager[quillsift]`): schema-validated extraction behind the tracking-data check; its `extract_changed` and `diff_extractions` also read PyTagManager's audit stores
-- [PyTagShield](../PyTagShield) — consent-aware, privacy-minimizing server-side event pipeline; can consume PyTagManager's managed revisions as startup config. The ingest forwarder sends each event's UUID `event_id` and `x-correlation-id`; PyTagShield keeps both and passes them on to PyCustomerHub, and a PyTagShield `unrouted` status (no route matched) is surfaced as not forwarded
+- [PyTagShield](../PyTagShield) — audits server-side tagging (the server-side GTM container) the way PyTagManager audits the web container; the two run the same browser/server overlap rules (`pytagmanager.client_tags.v1` / `pytagshield.destinations.v1`). Neither replaces GTM. It can also consume PyTagManager's managed revisions as startup config. The ingest forwarder sends each event's UUID `event_id` and `x-correlation-id`; PyTagShield keeps both and passes them on to PyCustomerHub, and a PyTagShield `unrouted` status (no route matched) is surfaced as not forwarded
+- [OmniPilot](https://github.com/Mullassery/OmniPilot) — optional: drives the same journeys in the Android and iOS apps and proves the on-screen result; app tag evidence comes from the app's analytics debug output or the server side
 - [ClusterAudienceKit](../ClusterAudienceKit) — customer segmentation and audience intelligence
 - [PyReverseETL](../PyReverseETL) — quality-validated reverse ETL / data activation
 - [PyCustomerHub](../PyCustomerHub) — event-driven customer data and engagement platform

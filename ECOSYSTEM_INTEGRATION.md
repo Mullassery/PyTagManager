@@ -25,6 +25,9 @@ routing.
 | CRM records/RBAC/webhooks | Squid-CRM |
 | Schema-validated LLM extraction from page content | QuillSift (optional extra, extraction only; never crawls) |
 | Audit history across crawls | MudFish snapshot store (opt-in `--snapshot-store`) |
+| Server-side GTM audit; browser/server overlap from the server side | PyTagShield (optional manifest; same overlap rules) |
+| App journeys (Android/iOS) | OmniPilot (optional; drives the app, no tag collection) |
+| One report across all of the above | PyTagManager `site-audit` |
 
 PyTagManager must remain standalone-usable without PyTagShield or any other
 ecosystem service. No sibling package is a mandatory dependency.

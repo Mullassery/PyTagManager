@@ -39,6 +39,68 @@ check passes.
 - **Not a source of legal compliance claims.** Consent evidence is technical
   evidence, not a legal opinion.
 
+## One audit across the family
+
+PyTagManager is one of four tools that, together, audit a site end to end. Each
+works on its own, owns one question, and hands its answer to the next as a
+versioned file, never in-process:
+
+```
+MudFish      ->  QuillSift   ->  PyTagManager       ->  PyTagShield            (+ Lighthouse CI)
+URLs             content         browser tagging        server-side tagging       performance
+which pages,     what the page   what fires, in what    what server-side GTM      what the tags
+what changed     shows           order, with which      sends, and whether it     cost
+                                 values, by which path  duplicates the browser
+```
+
+| Tool | Answers | Boundary |
+| --- | --- | --- |
+| MudFish | Which URLs exist, and what changed at the HTTP level since the last audit | Fetches and keeps history; never interprets tags |
+| QuillSift (optional) | What a page shows (prices, SKUs, currencies), and how it changed | Extracts from pages; never fetches for tag work, never judges tags |
+| PyTagManager | What the browser fires, in what order, with which values, by which path | Audits the web GTM container and the browser; the investigator that joins the others |
+| PyTagShield (optional) | What server-side GTM sends, and whether it duplicates the browser | Audits the server-side GTM container; no crawling or extraction of its own |
+| OmniPilot (optional) | The same journeys in the Android and iOS apps | Drives the app and proves the on-screen result; tag evidence comes from the app's analytics debug output or the server side |
+
+PyTagManager and PyTagShield are **audit tools**. Neither replaces Google Tag
+Manager, web or server-side.
+
+The purpose of both audit tools is to **highlight clear tagging issues**: missing
+tags, too many tags, conflicting tags, and tags present but not configured. Every
+report says what is possible on the audited pages, what is done, and what is not
+done correctly. See [SITE_AUDIT.md](SITE_AUDIT.md) for how each piece of evidence
+is gathered.
+
+`pytagmanager site-audit` runs the whole chain and writes **one report**: every
+finding has the same shape (stage, rule, severity, URL, tag, message, fix,
+evidence) and is ranked together. A stage that is not configured or not installed
+is reported as skipped; the others still run.
+
+### Built for re-running
+
+Tag audits are repeated: nightly, after each release, after each container
+publish. A rerun should cost less and say more.
+
+- MudFish revalidates unchanged pages (`304`) instead of downloading them, and
+  reports each page's change: new, removed, redirected, blocked, content changed.
+- QuillSift calls the model only for pages whose text changed.
+- Browser renders and Lighthouse CI are **always re-run**: tags load from
+  containers and vendors that change without the page changing.
+- Given the previous report, each finding is marked new or still open, resolved
+  findings are listed, and Lighthouse medians are compared with the last audit
+  (`lighthouse.regressed`).
+
+### What only a browser-side audit can see
+
+- **Firing order:** a tag read a value before it was pushed to the dataLayer or
+  written to a cookie, `localStorage` or the URL (`order.read_before_set`).
+- **Duplicate values:** the same event with the same values sent twice, or one
+  transaction id on two different purchases.
+- **Which path a tag takes:** straight to the vendor, or through a server-side
+  GTM host. An ad blocker can stop the browser tag while the server tag still
+  fires, so the browser and server sides are checked **together**, with the same
+  rules in PyTagManager and PyTagShield (`overlap.double_count`,
+  `overlap.meta_without_event_id`, `overlap.no_server_path`).
+
 ## The core workflow
 
 ```
@@ -117,9 +179,12 @@ measurement offering. They make it possible to:
   and Google;
 - inspect sanitized diagnostics at each boundary.
 
-PyTagShield remains optional. It owns server-side policy, minimization,
-destination authorization and forwarding. PyTagManager owns tag/code diagnosis,
-event schema compatibility, publication metadata and integration diagnostics.
+PyTagShield remains optional. It audits server-side tagging: the server-side GTM
+container, and its own consent and minimization policy where a deployment uses it.
+PyTagManager audits the web container and the browser, and owns tag/code
+diagnosis, event schema compatibility, publication metadata and integration
+diagnostics. The two exchange manifests (`pytagmanager.client_tags.v1`,
+`pytagshield.destinations.v1`) so either can run the browser/server overlap check.
 Neither product requires replacing GTM.
 
 ## Product principles
@@ -153,7 +218,10 @@ A developer can:
 5. generate a targeted source patch or GTM import without replacing GTM;
 6. verify the fix and retain rollback evidence;
 7. use the same `event_id` across client and server paths to identify duplicates
-   and forward eligible events through PyTagShield policy.
+   and forward eligible events through PyTagShield policy;
+8. run one audit across URLs, content, browser tags, server-side tags and
+   performance, get one ranked report, and on the next run see what is new,
+   what is resolved and which pages changed.
 
 Implement with incremental, testable phases. The current implementation and
 verification status is tracked in

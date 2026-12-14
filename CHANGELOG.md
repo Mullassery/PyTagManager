@@ -32,6 +32,51 @@ file is a release-oriented complement to it, not a duplicate.
   ecommerce by default) and reports `match` / `mismatch` / `not_on_page` /
   `not_tracked`. `--data-check-cache` reuses results for unchanged pages.
 
+- `site-audit`: one audit across the family with one report. URLs (MudFish),
+  content (QuillSift, optional), browser tagging, server-side tagging
+  (PyTagShield manifest, optional) and performance (Lighthouse CI, optional).
+  Findings share one shape and ranking. `--previous` marks findings new,
+  still open or resolved and compares Lighthouse medians
+  (`lighthouse.regressed`). `--fail-on` gates CI.
+- `site-audit` reports lead with an overview (possible / done / not done
+  correctly), what was fixed since the last audit, and tagging issues in four
+  groups: missing, too many, conflicting, present but not configured.
+- Reruns: a stable identity per finding; fixed only when the page was audited
+  again; reopened findings; how long each has been open; the previous audit's
+  pages are audited first.
+- Red flags with their evidence: several GA4 measurement ids, several or
+  doubled GTM containers, gtag.js and GTM on one id, page_view twice,
+  Universal Analytics still sending, debug or test events in production, the
+  dataLayer overwritten, the container failing to load, `undefined` values.
+- Conversion flow in one session (home to thank-you page): events per step,
+  client and session ids, item ids, currency, cross-domain linker, payment
+  provider as referrer.
+- Order and thank-you pages: purchase missing, incomplete or resent on reload.
+- Viewports (desktop, tablet, mobile), elements by page region and fold,
+  hover menus, scroll tracking, sampled clicks, how elements can be targeted.
+- Tagging methods: from GTM's runtime events and from the web container's
+  triggers (CSS selector, class, id, text, div, data attribute), with
+  fragile-trigger findings.
+- Data not collected and confusing data: untracked pages, funnel gaps, failed
+  hits, engagement and value outliers, heartbeats, high-cardinality URLs.
+- GA4 naming limits, Consent Mode state and a Global Privacy Control run.
+- Passive security (forms, PII in hits, CORS, headers, cookies) and SEO
+  (QuillSift content parse) stages; sitemap and subdomain inventory.
+- PyTagShield's server container lint in the server stage.
+- `runtime.tag_timeline`: every GA4/Meta hit in order, including batched hits
+  and hits through a server-side GTM host, with dataLayer pushes and
+  cookie/storage writes (keys and lengths only). Checks: firing order
+  (`order.read_before_set`) and duplicate values
+  (`duplicate.event_sent_twice`, `duplicate.transaction_id_reused`,
+  `duplicate.meta_event_twice`).
+- `pytagmanager.overlap`: the browser/server overlap check shared with
+  PyTagShield (same vectors), and `client_tags_from_container` for web GTM
+  exports.
+
+### Removed
+
+- The live-Ollama tests, which failed whenever no local model was running.
+
 ### Changed
 
 - MudFish crates are pinned to an unreleased commit (MudFish#16) until
