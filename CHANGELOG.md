@@ -12,6 +12,8 @@ file is a release-oriented complement to it, not a duplicate.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-14
+
 ### Added
 
 - `gtm inspect` audits many more tagging mistakes: GA4 naming rules, ecommerce
