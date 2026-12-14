@@ -13,6 +13,19 @@
 - **A tracking bug needs a regression test.** Turn findings into `--test-candidates`, review them, then formalize the useful ones as Playwright tests.
 - **The implementation drifted from the analytics spec.** Run `diagnose --sdr sdr.json --fail-on-sdr-mismatch` in CI and fail on missing events, fields, types or firing conditions.
 
+## Repeated crawling of the same pages
+
+Tracking QA is rarely a one-off: the same URLs are audited after every release, every container publish, and on a schedule. Record audits with `crawl --snapshot-store DIR` (a MudFish snapshot store) and:
+
+- **Scheduled monitoring.** A nightly audit downloads only pages whose content changed; the rest are answered with `304 Not Modified`. Less bandwidth and time, a lighter load on the site, and fewer WAF blocks.
+- **Release gates.** Audit before and after a deploy or container publish, then run `diff before.json after.json --snapshot-store DIR`. A page missing from the new audit is labelled `returns 404/410`, `blocked by robots.txt`, `now redirects elsewhere`, `no longer linked`, or `not reached (an audit was capped)`, so you know whether to fix a tag or a route.
+- **Migrations.** Redirect and removal states per URL show which tracking gaps came from the move.
+- **Price and catalog accuracy.** With `--render --data-check-model MODEL --data-check-cache DIR` (optional, `pytagmanager[quillsift]`), each audit compares the values a page shows with the dataLayer values (price, currency, SKU, name, value). Only pages whose text changed reach the model.
+- **Incident timelines.** Every run stays in the store, so "when did this page change?" has an answer per URL.
+- **Shared with the rest of the family.** The same store works with `mudfish diff --store DIR` and QuillSift's `extract_changed` / `diff_extractions`, with no export step.
+
+Browser renders are never reused between audits: tags fire from scripts loaded from elsewhere (the GTM container), which can change while the page does not.
+
 ## Common Scenarios
 
 - Development and testing with PyTagManager

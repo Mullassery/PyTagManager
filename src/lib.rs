@@ -28,8 +28,11 @@ use dom::{SemanticGraph, SemanticNode};
 /// `browser_mode` is one of "off" (default, zero overhead)/"auto" (render
 /// pages that look like a near-empty client-rendered shell)/"always"
 /// (render every HTML page) -- see `crawler::orchestrator::BrowserMode`.
+/// `snapshot_store` (a directory) records the crawl in MudFish's snapshot
+/// format; `revalidate` then asks the server whether each stored page
+/// changed, so unchanged pages come back as `304` instead of downloads.
 #[pyfunction]
-#[pyo3(signature = (start_url, max_pages=50, concurrency=10, respect_robots=true, rate_limit_per_sec=None, headers=vec![], browser_mode="off"))]
+#[pyo3(signature = (start_url, max_pages=50, concurrency=10, respect_robots=true, rate_limit_per_sec=None, headers=vec![], browser_mode="off", snapshot_store=None, revalidate=true))]
 #[allow(clippy::too_many_arguments)]
 fn crawl(
     py: Python<'_>,
@@ -40,12 +43,14 @@ fn crawl(
     rate_limit_per_sec: Option<f64>,
     headers: Vec<(String, String)>,
     browser_mode: &str,
+    snapshot_store: Option<std::path::PathBuf>,
+    revalidate: bool,
 ) -> PyResult<Vec<Page>> {
     let result: Result<Vec<Page>, error::AppError> = py.detach(|| {
         let rt = tokio::runtime::Runtime::new().map_err(|e| {
             error::AppError::Internal(format!("failed to start tokio runtime: {e}"))
         })?;
-        rt.block_on(crawler::crawl(
+        rt.block_on(crawler::orchestrator::crawl_with_snapshots(
             start_url,
             max_pages,
             concurrency,
@@ -53,9 +58,40 @@ fn crawl(
             rate_limit_per_sec,
             headers,
             browser_mode,
+            snapshot_store,
+            revalidate,
         ))
     });
     result.map_err(PyErr::from)
+}
+
+/// How each page changed between two runs of a MudFish snapshot store (as
+/// written by `crawl(..., snapshot_store=...)` or `mudfish crawl`), as a
+/// JSON string: MudFish's run diff with every page listed. `before` and
+/// `after` are run ids, unique prefixes, "latest" or "previous".
+#[pyfunction]
+#[pyo3(signature = (store, before="previous", after="latest"))]
+fn snapshot_page_states(
+    py: Python<'_>,
+    store: std::path::PathBuf,
+    before: &str,
+    after: &str,
+) -> PyResult<String> {
+    let result = py.detach(|| -> Result<String, String> {
+        let store = mudfish_snapshot::SnapshotStore::open(&store).map_err(|e| e.to_string())?;
+        let diff = store
+            .diff(
+                before,
+                after,
+                mudfish_snapshot::DiffOptions {
+                    include_unchanged: true,
+                    skip_links: false,
+                },
+            )
+            .map_err(|e| e.to_string())?;
+        serde_json::to_string(&diff).map_err(|e| e.to_string())
+    });
+    result.map_err(pyo3::exceptions::PyValueError::new_err)
 }
 
 /// Parse already-fetched HTML (e.g. from a Python-side browser renderer)
@@ -74,5 +110,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Cookie>()?;
     m.add_function(wrap_pyfunction!(crawl, m)?)?;
     m.add_function(wrap_pyfunction!(parse_html, m)?)?;
+    m.add_function(wrap_pyfunction!(snapshot_page_states, m)?)?;
     Ok(())
 }

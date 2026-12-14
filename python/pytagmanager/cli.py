@@ -85,6 +85,45 @@ def _parse_headers(raw_headers: tuple[str, ...]) -> list[tuple[str, str]]:
     help="Save this crawl (pages, DOM elements, recommendations) as a JSON snapshot for later `pytagmanager diff`.",
 )
 @click.option(
+    "--snapshot-store",
+    "snapshot_store",
+    type=click.Path(file_okay=False),
+    default=None,
+    help="Record this crawl in a MudFish snapshot store (a directory). Repeat audits then "
+    "revalidate unchanged pages instead of downloading them, and `pytagmanager diff "
+    "--snapshot-store` reports what happened to each page.",
+)
+@click.option(
+    "--data-check-model",
+    default=None,
+    help="With --render: check each page's tracked values (dataLayer) against the values it "
+    "shows, using this model through QuillSift. Needs `pip install pytagmanager[quillsift]`.",
+)
+@click.option(
+    "--data-check-provider",
+    type=click.Choice(["openai", "ollama"]),
+    default="ollama",
+    show_default=True,
+    help="Model provider for --data-check-model. A local model keeps page text on this machine.",
+)
+@click.option(
+    "--data-check-base-url",
+    default=None,
+    help="Model endpoint for --data-check-model (default: the provider's).",
+)
+@click.option(
+    "--data-check-cache",
+    type=click.Path(file_okay=False),
+    default=None,
+    help="QuillSift extraction store: repeat audits only call the model for pages whose text changed.",
+)
+@click.option(
+    "--no-revalidate",
+    is_flag=True,
+    default=False,
+    help="With --snapshot-store: download every page even if the store has it.",
+)
+@click.option(
     "--intent",
     "intent_engine",
     type=click.Choice(["heuristic", "ollama"]),
@@ -161,6 +200,12 @@ def crawl(
     export_format: str | None,
     output_path: str | None,
     snapshot_path: str | None,
+    snapshot_store: str | None,
+    data_check_model: str | None,
+    data_check_provider: str,
+    data_check_base_url: str | None,
+    data_check_cache: str | None,
+    no_revalidate: bool,
     intent_engine: str,
     ollama_model: str,
     ollama_url: str,
@@ -179,6 +224,18 @@ def crawl(
         else None
     )
 
+    data_check = None
+    if data_check_model is not None:
+        if not render_mode:
+            raise click.UsageError("--data-check-model needs --render (it reads rendered pages).")
+        data_check = {
+            "model": data_check_model,
+            "provider": data_check_provider,
+            "base_url": data_check_base_url,
+            "allow_private": data_check_provider == "ollama",
+            "cache": data_check_cache,
+        }
+
     if render_mode:
         click.echo(
             f"Crawling {url} in render mode (max_pages={max_pages}, concurrency={concurrency})..."
@@ -194,6 +251,9 @@ def crawl(
             sniff_analytics=sniff_analytics,
             simulate_interactions=simulate_interactions_flag,
             interaction_top_n=interaction_top_n,
+            snapshot_store=snapshot_store,
+            revalidate=not no_revalidate,
+            data_check=data_check,
         )
     else:
         click.echo(f"Crawling {url} (max_pages={max_pages}, concurrency={concurrency})...")
@@ -205,8 +265,16 @@ def crawl(
             rate_limit=rate_limit,
             headers=headers,
             browser_mode=browser_mode,
+            snapshot_store=snapshot_store,
+            revalidate=not no_revalidate,
         )
     click.echo(f"Crawled {len(pages)} page(s).")
+    if snapshot_store and not render_mode:
+        revalidated = sum(1 for page in pages if page.revalidated)
+        click.echo(
+            f"Recorded in snapshot store {snapshot_store}"
+            + (f" ({revalidated} unchanged page(s) not downloaded again)." if revalidated else ".")
+        )
 
     if not render_mode:
         issue_counts: dict[str, int] = {}
@@ -231,6 +299,18 @@ def crawl(
                 click.echo(
                     f"  {page.url}: screenshots saved under {screenshot_dir} (id={page.screenshots.page_id})"
                 )
+            if page.data_check_error is not None:
+                click.echo(f"  {page.url}: data check failed: {page.data_check_error}")
+            elif page.data_check is not None:
+                for check in page.data_check.checks:
+                    if check.status != "match":
+                        click.echo(f"  {page.url}: data {check.status}: {check.explanation}")
+                matched = sum(1 for c in page.data_check.checks if c.status == "match")
+                if page.data_check.checks:
+                    click.echo(
+                        f"  {page.url}: data check {matched}/{len(page.data_check.checks)} "
+                        "field(s) match"
+                    )
             for obs in page.interactions:
                 status = f"error: {obs.error}" if obs.error else f"{obs.mutation_count} mutation(s)"
                 click.echo(
@@ -273,12 +353,36 @@ def crawl(
 @main.command()
 @click.argument("old_snapshot_path", type=click.Path(exists=True))
 @click.argument("new_snapshot_path", type=click.Path(exists=True))
-def diff(old_snapshot_path: str, new_snapshot_path: str) -> None:
+@click.option(
+    "--snapshot-store",
+    "snapshot_store",
+    type=click.Path(exists=True, file_okay=False),
+    default=None,
+    help="The MudFish snapshot store both crawls were recorded in (`crawl --snapshot-store`): "
+    "adds what happened to each page, e.g. now 404, blocked, or not reached.",
+)
+@click.option("--before", default="previous", show_default=True, help="Earlier store run.")
+@click.option("--after", default="latest", show_default=True, help="Later store run.")
+def diff(
+    old_snapshot_path: str,
+    new_snapshot_path: str,
+    snapshot_store: str | None,
+    before: str,
+    after: str,
+) -> None:
     """Compare two saved crawl snapshots (`crawl --save-snapshot`) and report
     added/removed/changed pages, DOM elements, and recommendations."""
     old = load_snapshot(old_snapshot_path)
     new = load_snapshot(new_snapshot_path)
-    report = diff_snapshots(old, new)
+    page_states = None
+    if snapshot_store is not None:
+        from pytagmanager.version_control.page_states import load_page_states
+
+        try:
+            page_states = load_page_states(snapshot_store, before, after)
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from exc
+    report = diff_snapshots(old, new, page_states=page_states)
     click.echo(format_diff_report(report))
 
 

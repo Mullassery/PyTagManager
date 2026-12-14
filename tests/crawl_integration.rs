@@ -553,3 +553,161 @@ async fn browser_mode_auto_renders_a_js_shell_and_captures_its_network_activity(
         "a page with substantial static text shouldn't be escalated in Auto mode"
     );
 }
+
+fn temp_store(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("ptm-snapshots-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+fn with_etag(mut response: MockResponse, etag: &str) -> MockResponse {
+    response
+        .headers
+        .push(("ETag".to_string(), etag.to_string()));
+    response
+}
+
+#[tokio::test]
+async fn without_a_snapshot_store_nothing_is_recorded_or_revalidated() {
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/".to_string(),
+        with_etag(MockResponse::html("<html><body>Hi</body></html>"), "\"v1\""),
+    );
+    let server = MockServer::start(routes).await;
+    for _ in 0..2 {
+        let pages = crawl_with_config(config(5, 1, false), &server.base_url(), BrowserMode::Off)
+            .await
+            .unwrap();
+        assert!(!pages[0].revalidated);
+        assert_eq!(pages[0].snapshot_run_id, None);
+        assert_eq!(pages[0].content_sha256.len(), 64);
+    }
+    let headers = server.last_received_headers("/").unwrap();
+    assert!(
+        !headers.iter().any(|(name, _)| name == "if-none-match"),
+        "no conditional request without a store"
+    );
+}
+
+#[tokio::test]
+async fn snapshot_store_records_runs_and_revalidates_unchanged_pages() {
+    let store_dir = temp_store("revalidate");
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/".to_string(),
+        MockResponse::html(r#"<html><body><a href="/a">A</a> <a href="/gone">G</a></body></html>"#),
+    );
+    let a_html =
+        r#"<html><head><title>A</title></head><body><button id="buy">Buy</button></body></html>"#;
+    routes.insert(
+        "/a".to_string(),
+        with_etag(MockResponse::html(a_html), "\"a1\""),
+    );
+    routes.insert(
+        "/gone".to_string(),
+        MockResponse::html("<html><body>soon gone</body></html>"),
+    );
+    let server = MockServer::start(routes).await;
+
+    let mut cfg = config(10, 2, false);
+    cfg.snapshot_store = Some(store_dir.clone());
+    let first = crawl_with_config(cfg.clone(), &server.base_url(), BrowserMode::Off)
+        .await
+        .unwrap();
+    let by_path = |pages: &[_core::crawler::Page], path: &str| {
+        pages
+            .iter()
+            .find(|p| p.url.ends_with(path))
+            .cloned()
+            .unwrap_or_else(|| panic!("no page {path}"))
+    };
+    let a1 = by_path(&first, "/a");
+    assert!(!a1.revalidated);
+    let run1 = a1.snapshot_run_id.clone().expect("recorded");
+    assert!(first
+        .iter()
+        .all(|p| p.snapshot_run_id.as_deref() == Some(run1.as_str())));
+
+    // Second audit: /a is unchanged (the server answers 304), /gone is gone.
+    let mut not_modified = MockResponse::text(304, "");
+    not_modified
+        .headers
+        .push(("ETag".to_string(), "\"a1\"".to_string()));
+    server.set_sequence("/a", vec![not_modified]);
+    server.set_route("/gone", MockResponse::text(404, "not found"));
+    let second = crawl_with_config(cfg, &server.base_url(), BrowserMode::Off)
+        .await
+        .unwrap();
+    let a2 = by_path(&second, "/a");
+    assert!(a2.revalidated, "the stored body was reused");
+    assert_eq!(a2.status, 304);
+    assert_eq!(a2.content_sha256, a1.content_sha256);
+    assert_eq!(
+        a2.graph.nodes.len(),
+        a1.graph.nodes.len(),
+        "same analysis input"
+    );
+    let sent = server.last_received_headers("/a").unwrap();
+    assert!(sent.contains(&("if-none-match".to_string(), "\"a1\"".to_string())));
+    let run2 = a2.snapshot_run_id.clone().unwrap();
+    assert_ne!(run1, run2);
+
+    // The store is a standard MudFish store: its own diff reads it.
+    let store = mudfish_snapshot::SnapshotStore::open(&store_dir).unwrap();
+    let runs = store.runs().unwrap();
+    assert_eq!(runs.len(), 2);
+    assert!(runs.iter().all(|r| r.crawler.starts_with("pytagmanager/")
+        && r.status == mudfish_snapshot::RunStatus::Complete));
+    let diff = store
+        .diff(
+            &run1,
+            &run2,
+            mudfish_snapshot::DiffOptions {
+                include_unchanged: true,
+                skip_links: false,
+            },
+        )
+        .unwrap();
+    let change = |path: &str| {
+        diff.pages
+            .iter()
+            .find(|p| p.url.ends_with(path))
+            .map(|p| p.change)
+            .unwrap()
+    };
+    assert_eq!(change("/a"), mudfish_snapshot::Change::Unchanged);
+    assert_eq!(change("/gone"), mudfish_snapshot::Change::Removed);
+    let _ = std::fs::remove_dir_all(&store_dir);
+}
+
+#[tokio::test]
+async fn a_capped_audit_is_recorded_as_truncated() {
+    let store_dir = temp_store("truncated");
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/".to_string(),
+        MockResponse::html(r#"<html><body><a href="/1">1</a><a href="/2">2</a></body></html>"#),
+    );
+    routes.insert(
+        "/1".to_string(),
+        MockResponse::html("<html><body>1</body></html>"),
+    );
+    routes.insert(
+        "/2".to_string(),
+        MockResponse::html("<html><body>2</body></html>"),
+    );
+    let server = MockServer::start(routes).await;
+    let mut cfg = config(1, 1, false);
+    cfg.snapshot_store = Some(store_dir.clone());
+    crawl_with_config(cfg, &server.base_url(), BrowserMode::Off)
+        .await
+        .unwrap();
+    let runs = mudfish_snapshot::SnapshotStore::open(&store_dir)
+        .unwrap()
+        .runs()
+        .unwrap();
+    assert_eq!(runs[0].status, mudfish_snapshot::RunStatus::Truncated);
+    assert_eq!(runs[0].truncated_by.as_deref(), Some("max_urls"));
+    let _ = std::fs::remove_dir_all(&store_dir);
+}

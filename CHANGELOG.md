@@ -12,6 +12,31 @@ file is a release-oriented complement to it, not a duplicate.
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in audit history (`crawl --snapshot-store DIR`, `crawl_site(snapshot_store=)`):
+  each crawl is recorded in a MudFish snapshot store through MudFish's own
+  recorder. Repeat audits revalidate stored pages (`--no-revalidate` to turn
+  off), so unchanged pages come back as `304` instead of downloads.
+  `Page.revalidated`, `Page.content_sha256` and `Page.snapshot_run_id` are new.
+  Renders are never reused.
+- `diff --snapshot-store DIR [--before --after]` and
+  `version_control.page_states.load_page_states()`: removed, added and changed
+  pages are labelled with what happened at the HTTP level (404, blocked,
+  redirected, no longer linked, not reached in a capped audit). A capped audit
+  is called out. `diff_snapshots(..., page_states=)` and the new `CrawlDiff`
+  fields default to the previous behaviour.
+- Optional tracking-data accuracy check (`pytagmanager[quillsift]`,
+  `pytagmanager.datacheck`, `crawl --render --data-check-model`): compares the
+  values a page shows, read with QuillSift, with its dataLayer values (GA4
+  ecommerce by default) and reports `match` / `mismatch` / `not_on_page` /
+  `not_tracked`. `--data-check-cache` reuses results for unchanged pages.
+
+### Changed
+
+- MudFish crates are pinned to an unreleased commit (MudFish#16) until
+  MudFish#13-#16 are released; this PR stays a draft until then.
+
 ## [0.8.0] - 2026-12-14
 
 ### Added

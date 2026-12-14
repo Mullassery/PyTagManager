@@ -93,6 +93,8 @@ pytagmanager gtm-plan --generated gtm.json --container GTM-XXXXXXX --credentials
 - **A vendor script looks expensive.** Use `perf --isolate` to block it plus its downstream dependencies and re-measure the same page.
 - **A tracking bug needs a regression test.** Turn findings into `--test-candidates`, review them, then formalize the useful ones as Playwright tests.
 - **The implementation drifted from the analytics spec.** Run `diagnose --sdr sdr.json --fail-on-sdr-mismatch` in CI and fail on missing events, fields, types or firing conditions.
+- **You audit the same site every night or after every release.** Add `--snapshot-store ./audits`: unchanged pages are revalidated instead of downloaded, and `diff --snapshot-store` says whether a missing page is gone, blocked, redirected or just not reached. See [Repeat audits](#repeat-audits-snapshots-and-tracking-data-checks).
+- **The dataLayer sends the wrong price or SKU.** Run `crawl --render --data-check-model ...` to compare what each page shows with what its dataLayer sends (optional, uses QuillSift).
 
 ## What it does
 
@@ -151,6 +153,45 @@ Every finding carries **severity** (how bad) and **confidence** (how sure the ru
 The differentiator is isolation: block one script — or a class such as `ads`/`analytics`/`tag_management` — plus everything downstream of it, and re-measure. Results are reported as **observed impact for that experiment**, never as a universal claim about a script's cost.
 
 `lighthouse-ci` runs independent audits, keeps failures instead of dropping them, reports medians/ranges, and only fails against explicit budgets you provide.
+
+### Repeat audits: snapshots and tracking-data checks
+
+Most tracking work means crawling the same pages again and again: after every release, every container publish, every night. Two opt-in additions make that cheaper and more informative. Neither changes anything unless you ask for it.
+
+```bash
+# Record each audit in a snapshot store. Repeat audits ask the server whether
+# each stored page changed; unchanged pages come back as 304 and are not downloaded again.
+pytagmanager crawl https://shop.test --snapshot-store ./audits --save-snapshot today.json
+
+# What happened to each page between the last two audits: now 404, blocked by
+# robots.txt, redirected, no longer linked, or simply not reached because an audit was capped.
+pytagmanager diff last-week.json today.json --snapshot-store ./audits
+
+# Do the values the dataLayer sends match what the page shows? (needs pytagmanager[quillsift])
+pytagmanager crawl https://shop.test --render --data-check-model llama3.1 \
+  --data-check-cache ./checks          # local Ollama by default; only changed pages reach the model
+```
+
+- **Snapshot store**: the [MudFish](https://github.com/Mullassery/MudFish) snapshot format. Every page reached is recorded, including robots-blocked and failed ones, with content hashes and the stored body. `page.revalidated` marks pages answered with a 304, and `page.content_sha256` identifies identical analysis input across audits. Because it's a standard store, `mudfish diff --store ./audits` and QuillSift's `extract_changed` read it directly.
+- **Renders are never reused.** Tags fire from scripts loaded from elsewhere, such as the GTM container, and those can change while the page doesn't. Rendered pages are always rendered again.
+- **Tracking-data accuracy** (`pytagmanager.datacheck`):
+  - [QuillSift](https://github.com/Mullassery/QuillSift) reads the values a visitor sees, using a schema-validated LLM extraction.
+  - They are compared with the latest dataLayer push. GA4 ecommerce fields are the default: value, currency, item ID, name and price. Custom fields can be checked too.
+  - Each field is reported as `match`, `mismatch` (with both values), `not_on_page` or `not_tracked`.
+  - The page's visible text goes to the model you choose; the CLI defaults to a local Ollama.
+
+#### Why crawl the same pages repeatedly
+
+| Situation | What repeat audits give you |
+| --- | --- |
+| **Nightly or weekly tag health monitoring** | Each audit downloads only pages that changed, so a daily audit of thousands of URLs costs far less bandwidth, time and load on the site (and is less likely to trip a WAF). The diff lists only what changed. |
+| **Before and after a release or container publish** | Audit, deploy, audit again, then diff the two runs. "The checkout tag is missing" is told apart from "the checkout page now returns 404", "is blocked", or "redirects to a new URL". |
+| **Site migration or replatforming** | Redirected, removed and unlinked pages are named per URL, so tracking gaps from the move aren't confused with broken tags. |
+| **Ecommerce data accuracy** | Prices, SKUs and currencies change daily. Run the data check on every audit with `--data-check-cache`: only pages whose text changed reach the model, and a dataLayer that still sends yesterday's price shows up as a `mismatch`. |
+| **Consent and CMP rollouts** | Re-audit the same templates as a CMP rolls out region by region. The store keeps every run, so each change in what a template does can be traced to the audit where it appeared. |
+| **"When did tracking break?"** | The store keeps every run, with its outcome and content hash per URL, so you can find the first audit where a page changed. |
+| **Agencies auditing many client sites on a schedule** | Conditional requests keep repeat audits polite. A capped audit is recorded as truncated, so missing pages read as "not reached", not "removed". |
+| **Erasure requests** | `mudfish snapshot --store ./audits purge URL` removes a page's stored content, and QuillSift's next `extract_changed` deletes what it extracted from that page. |
 
 ### Consent evidence, not compliance scores
 
@@ -284,6 +325,8 @@ Evidence, boundaries and next steps: [`ECOSYSTEM_INTEGRATION.md`](ECOSYSTEM_INTE
 
 Part of the Mullassery open-source family — PyTagManager sits at the tagging/implementation end of the customer-data stack:
 
+- [MudFish](https://github.com/Mullassery/MudFish) — the crawling engine PyTagManager is built on; audits recorded with `--snapshot-store` are standard MudFish snapshot stores (`mudfish diff` reads them)
+- [QuillSift](https://github.com/Mullassery/QuillSift) — optional (`pytagmanager[quillsift]`): schema-validated extraction behind the tracking-data check; its `extract_changed` and `diff_extractions` also read PyTagManager's audit stores
 - [PyTagShield](../PyTagShield) — consent-aware, privacy-minimizing server-side event pipeline; can consume PyTagManager's managed revisions as startup config. The ingest forwarder sends each event's UUID `event_id` and `x-correlation-id`; PyTagShield keeps both and passes them on to PyCustomerHub, and a PyTagShield `unrouted` status (no route matched) is surfaced as not forwarded
 - [ClusterAudienceKit](../ClusterAudienceKit) — customer segmentation and audience intelligence
 - [PyReverseETL](../PyReverseETL) — quality-validated reverse ETL / data activation
