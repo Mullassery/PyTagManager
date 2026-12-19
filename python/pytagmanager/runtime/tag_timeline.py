@@ -125,10 +125,26 @@ _INIT_SCRIPT = r"""
     if (!Array.isArray(dl) || dl.__ptm) return dl;
     Object.defineProperty(dl, '__ptm', {value: true});
     for (const item of dl) log('datalayer', {value: plain(item), preexisting: true});
+    // GTM replaces dataLayer.push with its own function, which calls the push
+    // it read earlier (our wrapper). Each wrapper is created once per push
+    // function, and a depth counter logs each push once however deep the
+    // chain goes, so nothing recurses or is logged twice.
+    let depth = 0;
+    const wrappers = new WeakMap();
+    const logged = (fn) => {
+      if (!wrappers.has(fn)) {
+        wrappers.set(fn, function (...args) {
+          if (depth === 0) for (const a of args) log('datalayer', {value: plain(a)});
+          depth++;
+          try { return fn.apply(dl, args); } finally { depth--; }
+        });
+      }
+      return wrappers.get(fn);
+    };
     let inner = dl.push;
     Object.defineProperty(dl, 'push', {
       configurable: true,
-      get() { return function (...args) { for (const a of args) log('datalayer', {value: plain(a)}); return inner.apply(dl, args); }; },
+      get() { return logged(inner); },
       set(fn) { inner = fn; },
     });
     return dl;

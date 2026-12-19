@@ -262,3 +262,36 @@ def test_missing_lighthouse_is_a_skipped_stage(monkeypatch):
         "status": "skipped",
         "reason": "Lighthouse CLI not found",
     }
+
+
+def test_datalayer_push_logged_once_when_gtm_replaces_push():
+    """GTM swaps dataLayer.push for its own function, which calls the push it
+    read before: each push must be logged once, and nothing may recurse."""
+    import pytest
+
+    sync_api = pytest.importorskip("playwright.sync_api")
+    html = """<script>
+      window.dataLayer = window.dataLayer || [];
+      dataLayer.push({event: 'gtm.js'});
+      // What GTM does: keep the current push, install its own on top.
+      var saved = dataLayer.push;
+      dataLayer.push = function () { var r = saved.apply(dataLayer, arguments); return r; };
+      dataLayer.push({event: 'add_to_cart'});
+      dataLayer.push({event: 'purchase'});
+    </script>"""
+    with sync_api.sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch()
+        except sync_api.Error as exc:  # only a missing browser skips the test
+            pytest.skip(f"no browser: {exc}")
+        page = browser.new_page()
+        page.add_init_script(tt._INIT_SCRIPT)
+        page.route("**/*", lambda r: r.fulfill(body=html, content_type="text/html"))
+        page.goto("https://shop.test/")
+        events = page.evaluate(
+            "window.__ptmTimeline.filter(e => e.kind === 'datalayer').map(e => e.value.event)"
+        )
+        length = page.evaluate("window.dataLayer.length")
+        browser.close()
+    assert events == ["gtm.js", "add_to_cart", "purchase"]
+    assert length == 3
