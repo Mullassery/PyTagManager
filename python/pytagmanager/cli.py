@@ -85,6 +85,45 @@ def _parse_headers(raw_headers: tuple[str, ...]) -> list[tuple[str, str]]:
     help="Save this crawl (pages, DOM elements, recommendations) as a JSON snapshot for later `pytagmanager diff`.",
 )
 @click.option(
+    "--snapshot-store",
+    "snapshot_store",
+    type=click.Path(file_okay=False),
+    default=None,
+    help="Record this crawl in a MudFish snapshot store (a directory). Repeat audits then "
+    "revalidate unchanged pages instead of downloading them, and `pytagmanager diff "
+    "--snapshot-store` reports what happened to each page.",
+)
+@click.option(
+    "--data-check-model",
+    default=None,
+    help="With --render: check each page's tracked values (dataLayer) against the values it "
+    "shows, using this model through QuillSift. Needs `pip install pytagmanager[quillsift]`.",
+)
+@click.option(
+    "--data-check-provider",
+    type=click.Choice(["openai", "ollama"]),
+    default="ollama",
+    show_default=True,
+    help="Model provider for --data-check-model. A local model keeps page text on this machine.",
+)
+@click.option(
+    "--data-check-base-url",
+    default=None,
+    help="Model endpoint for --data-check-model (default: the provider's).",
+)
+@click.option(
+    "--data-check-cache",
+    type=click.Path(file_okay=False),
+    default=None,
+    help="QuillSift extraction store: repeat audits only call the model for pages whose text changed.",
+)
+@click.option(
+    "--no-revalidate",
+    is_flag=True,
+    default=False,
+    help="With --snapshot-store: download every page even if the store has it.",
+)
+@click.option(
     "--intent",
     "intent_engine",
     type=click.Choice(["heuristic", "ollama"]),
@@ -161,6 +200,12 @@ def crawl(
     export_format: str | None,
     output_path: str | None,
     snapshot_path: str | None,
+    snapshot_store: str | None,
+    data_check_model: str | None,
+    data_check_provider: str,
+    data_check_base_url: str | None,
+    data_check_cache: str | None,
+    no_revalidate: bool,
     intent_engine: str,
     ollama_model: str,
     ollama_url: str,
@@ -179,6 +224,18 @@ def crawl(
         else None
     )
 
+    data_check = None
+    if data_check_model is not None:
+        if not render_mode:
+            raise click.UsageError("--data-check-model needs --render (it reads rendered pages).")
+        data_check = {
+            "model": data_check_model,
+            "provider": data_check_provider,
+            "base_url": data_check_base_url,
+            "allow_private": data_check_provider == "ollama",
+            "cache": data_check_cache,
+        }
+
     if render_mode:
         click.echo(
             f"Crawling {url} in render mode (max_pages={max_pages}, concurrency={concurrency})..."
@@ -194,6 +251,9 @@ def crawl(
             sniff_analytics=sniff_analytics,
             simulate_interactions=simulate_interactions_flag,
             interaction_top_n=interaction_top_n,
+            snapshot_store=snapshot_store,
+            revalidate=not no_revalidate,
+            data_check=data_check,
         )
     else:
         click.echo(f"Crawling {url} (max_pages={max_pages}, concurrency={concurrency})...")
@@ -205,8 +265,16 @@ def crawl(
             rate_limit=rate_limit,
             headers=headers,
             browser_mode=browser_mode,
+            snapshot_store=snapshot_store,
+            revalidate=not no_revalidate,
         )
     click.echo(f"Crawled {len(pages)} page(s).")
+    if snapshot_store and not render_mode:
+        revalidated = sum(1 for page in pages if page.revalidated)
+        click.echo(
+            f"Recorded in snapshot store {snapshot_store}"
+            + (f" ({revalidated} unchanged page(s) not downloaded again)." if revalidated else ".")
+        )
 
     if not render_mode:
         issue_counts: dict[str, int] = {}
@@ -231,6 +299,18 @@ def crawl(
                 click.echo(
                     f"  {page.url}: screenshots saved under {screenshot_dir} (id={page.screenshots.page_id})"
                 )
+            if page.data_check_error is not None:
+                click.echo(f"  {page.url}: data check failed: {page.data_check_error}")
+            elif page.data_check is not None:
+                for check in page.data_check.checks:
+                    if check.status != "match":
+                        click.echo(f"  {page.url}: data {check.status}: {check.explanation}")
+                matched = sum(1 for c in page.data_check.checks if c.status == "match")
+                if page.data_check.checks:
+                    click.echo(
+                        f"  {page.url}: data check {matched}/{len(page.data_check.checks)} "
+                        "field(s) match"
+                    )
             for obs in page.interactions:
                 status = f"error: {obs.error}" if obs.error else f"{obs.mutation_count} mutation(s)"
                 click.echo(
@@ -273,12 +353,36 @@ def crawl(
 @main.command()
 @click.argument("old_snapshot_path", type=click.Path(exists=True))
 @click.argument("new_snapshot_path", type=click.Path(exists=True))
-def diff(old_snapshot_path: str, new_snapshot_path: str) -> None:
+@click.option(
+    "--snapshot-store",
+    "snapshot_store",
+    type=click.Path(exists=True, file_okay=False),
+    default=None,
+    help="The MudFish snapshot store both crawls were recorded in (`crawl --snapshot-store`): "
+    "adds what happened to each page, e.g. now 404, blocked, or not reached.",
+)
+@click.option("--before", default="previous", show_default=True, help="Earlier store run.")
+@click.option("--after", default="latest", show_default=True, help="Later store run.")
+def diff(
+    old_snapshot_path: str,
+    new_snapshot_path: str,
+    snapshot_store: str | None,
+    before: str,
+    after: str,
+) -> None:
     """Compare two saved crawl snapshots (`crawl --save-snapshot`) and report
     added/removed/changed pages, DOM elements, and recommendations."""
     old = load_snapshot(old_snapshot_path)
     new = load_snapshot(new_snapshot_path)
-    report = diff_snapshots(old, new)
+    page_states = None
+    if snapshot_store is not None:
+        from pytagmanager.version_control.page_states import load_page_states
+
+        try:
+            page_states = load_page_states(snapshot_store, before, after)
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from exc
+    report = diff_snapshots(old, new, page_states=page_states)
     click.echo(format_diff_report(report))
 
 
@@ -3425,6 +3529,313 @@ def gtm_import(container_file, container_id, org_id, home, notes, as_json):
     )
     for warning in warnings:
         click.echo(f"WARNING {warning}", err=True)
+
+
+@main.command("site-audit")
+@click.argument("url")
+@click.option("--max-pages", default=10, show_default=True, help="Pages to render and check.")
+@click.option(
+    "--url-list",
+    "url_list",
+    multiple=True,
+    help="Audit exactly these pages instead of crawling (repeatable).",
+)
+@click.option(
+    "--snapshot-store",
+    type=click.Path(file_okay=False),
+    default=None,
+    help="MudFish snapshot store: reruns revalidate pages and report page changes.",
+)
+@click.option(
+    "--web-container",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="Web GTM container export, checked for overlap with the server side.",
+)
+@click.option(
+    "--server-tags",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="PyTagShield server-tag manifest (pytagshield-server --manifest --sgtm server.json).",
+)
+@click.option(
+    "--sgtm-container",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="Server-side GTM container export (read with PyTagShield when installed).",
+)
+@click.option(
+    "--data-check-model",
+    default=None,
+    help="Check page values against the dataLayer with QuillSift.",
+)
+@click.option(
+    "--data-check-provider",
+    type=click.Choice(["openai", "ollama"]),
+    default="ollama",
+    show_default=True,
+)
+@click.option("--data-check-base-url", default=None)
+@click.option("--data-check-cache", type=click.Path(file_okay=False), default=None)
+@click.option(
+    "--lighthouse-runs",
+    type=int,
+    default=None,
+    help="Run Lighthouse CI with this many runs per page.",
+)
+@click.option("--lighthouse-pages", type=int, default=1, show_default=True)
+@click.option(
+    "--lighthouse-budget",
+    "lighthouse_budgets",
+    multiple=True,
+    help="METRIC=VALUE, e.g. lcp_ms=2500.",
+)
+@click.option(
+    "--previous",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="The last report (JSON): findings are marked new / still open / resolved.",
+)
+@click.option(
+    "--json-out", type=click.Path(dir_okay=False), default=None, help="Write the report as JSON."
+)
+@click.option(
+    "--markdown-out",
+    type=click.Path(dir_okay=False),
+    default=None,
+    help="Write the report as Markdown.",
+)
+@click.option(
+    "--fail-on",
+    type=click.Choice(["high", "medium", "low"]),
+    default=None,
+    help="Exit 1 when a finding at or above this severity is open.",
+)
+@click.option(
+    "--rate-limit", type=float, default=1.0, show_default=True, help="Crawl requests per second."
+)
+@click.option(
+    "--viewport",
+    "viewports",
+    multiple=True,
+    type=click.Choice(["desktop", "tablet", "mobile"]),
+    help="Render every page at these viewports (repeatable; the first feeds the other stages). "
+    "More than one compares tags and interactive elements across them.",
+)
+@click.option(
+    "--probe-interactions", is_flag=True, help="Probe interactive elements even at one viewport."
+)
+@click.option(
+    "--click",
+    "click_elements",
+    is_flag=True,
+    help="Also click safe elements (buttons outside forms, in-page links) and record what is tracked.",
+)
+@click.option(
+    "--order-url",
+    "order_urls",
+    multiple=True,
+    help="Order / thank-you pages to always audit (repeatable); confirmation pages are reloaded to check "
+    "the purchase is not sent again.",
+)
+@click.option("--no-sitemap", is_flag=True, help="Do not compare the crawl with the sitemap.")
+@click.option("--no-security", is_flag=True, help="Skip the passive security checks.")
+@click.option("--no-seo", is_flag=True, help="Skip the SEO checks.")
+@click.option("--no-consent", is_flag=True, help="Skip the Global Privacy Control consent run.")
+@click.option("--no-funnel", is_flag=True, help="Skip the conversion flow (one-session journey).")
+@click.option(
+    "--funnel-add-to-cart",
+    is_flag=True,
+    help="Click add to cart in the conversion flow (changes the site's cart for that session).",
+)
+@click.option(
+    "--funnel-step",
+    "funnel_steps",
+    multiple=True,
+    help="Explicit flow step NAME=URL (repeatable; replaces the discovered steps), e.g. product=https://...",
+)
+@click.option(
+    "--approved-vendors",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="File with one approved third-party domain per line; requests to others are flagged.",
+)
+def site_audit_cmd(
+    url,
+    max_pages,
+    url_list,
+    snapshot_store,
+    web_container,
+    server_tags,
+    sgtm_container,
+    data_check_model,
+    data_check_provider,
+    data_check_base_url,
+    data_check_cache,
+    lighthouse_runs,
+    lighthouse_pages,
+    lighthouse_budgets,
+    previous,
+    json_out,
+    markdown_out,
+    fail_on,
+    rate_limit,
+    viewports,
+    probe_interactions,
+    click_elements,
+    order_urls,
+    no_sitemap,
+    no_security,
+    no_seo,
+    no_consent,
+    no_funnel,
+    funnel_add_to_cart,
+    funnel_steps,
+    approved_vendors,
+):
+    """Audit URL across the family in one report: URLs (MudFish), content
+    (QuillSift, optional), browser tagging (PyTagManager), server-side
+    tagging (PyTagShield, optional) and performance (Lighthouse CI,
+    optional). Stages that are not configured are reported as skipped."""
+    import json as _json
+
+    from pytagmanager.audit.lighthouse import parse_budgets
+    from pytagmanager.site_audit import exit_code, render_markdown, run_site_audit
+
+    def load(path):
+        return _json.loads(Path(path).read_text()) if path else None
+
+    data_check = None
+    if data_check_model:
+        data_check = {
+            "model": data_check_model,
+            "provider": data_check_provider,
+            "base_url": data_check_base_url,
+            "allow_private": data_check_provider == "ollama",
+            "cache": data_check_cache,
+        }
+    lighthouse = None
+    if lighthouse_runs:
+        try:
+            budgets = parse_budgets(lighthouse_budgets)
+        except ValueError as exc:
+            raise click.BadParameter(str(exc), param_hint="--lighthouse-budget") from exc
+        lighthouse = {
+            "runs": lighthouse_runs,
+            "budgets": budgets or None,
+            "pages": lighthouse_pages,
+        }
+    report = run_site_audit(
+        url,
+        max_pages=max_pages,
+        urls=list(url_list) or None,
+        snapshot_store=snapshot_store,
+        web_container=load(web_container),
+        server_tags=load(server_tags),
+        sgtm_container=load(sgtm_container),
+        data_check=data_check,
+        lighthouse=lighthouse,
+        previous=load(previous),
+        rate_limit=rate_limit,
+        viewports=list(viewports) or ["desktop"],
+        probe_interactions=probe_interactions,
+        click=click_elements,
+        order_urls=list(order_urls),
+        sitemap=not no_sitemap,
+        security=not no_security,
+        seo=not no_seo,
+        consent=not no_consent,
+        funnel=False
+        if no_funnel
+        else (
+            [
+                {"name": n.strip(), "goto": u.strip()}
+                for n, _, u in (x.partition("=") for x in funnel_steps)
+            ]
+            if funnel_steps
+            else True
+        ),
+        funnel_add_to_cart=funnel_add_to_cart,
+        approved_vendors=[
+            line.strip()
+            for line in Path(approved_vendors).read_text().splitlines()
+            if line.strip() and not line.startswith("#")
+        ]
+        if approved_vendors
+        else None,
+    )
+    markdown = render_markdown(report)
+    if json_out:
+        Path(json_out).write_text(_json.dumps(report, indent=2, default=str))
+    if markdown_out:
+        Path(markdown_out).write_text(markdown)
+    click.echo(markdown)
+    raise SystemExit(exit_code(report, fail_on))
+
+
+@main.command("overlap")
+@click.option(
+    "--server-tags",
+    type=click.Path(exists=True, dir_okay=False),
+    required=True,
+    help="PyTagShield's server-tag manifest (pytagshield-server --manifest --sgtm server.json).",
+)
+@click.option(
+    "--gtm",
+    "web_container",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="Web GTM container export.",
+)
+@click.option(
+    "--page", "pages", multiple=True, help="Also check what these pages actually send (repeatable)."
+)
+@click.option(
+    "--client-tags-out",
+    type=click.Path(dir_okay=False),
+    default=None,
+    help="Write the browser side as pytagmanager.client_tags.v1 (for pytagshield-server --check-overlap).",
+)
+def overlap_cmd(server_tags, web_container, pages, client_tags_out):
+    """Check the browser's tags against server-side GTM's: the same rules as
+    PyTagShield's --check-overlap. Exits 1 on a high finding."""
+    import json as _json
+
+    from pytagmanager.overlap import check, client_tags_from_container
+    from pytagmanager.runtime import tag_timeline
+
+    if web_container is None and not pages:
+        raise click.UsageError("give --gtm and/or --page")
+    by_id: dict = {}
+    sides = []
+    if web_container:
+        sides.append(
+            client_tags_from_container(_json.loads(Path(web_container).read_text()))["tags"]
+        )
+    for capture in tag_timeline.capture_pages(list(pages)) if pages else []:
+        if capture.error:
+            click.echo(f"{capture.url}: {capture.error}", err=True)
+            continue
+        sides.append(tag_timeline.client_tags_from_timeline(list(capture.entries))["tags"])
+    for tags in sides:
+        for tag in tags:
+            merged = by_id.setdefault(
+                tag["tag_id"], {"tag_id": tag["tag_id"], "events": [], "sends_event_id": False}
+            )
+            merged["sends_event_id"] = merged["sends_event_id"] or tag.get("sends_event_id", False)
+            for e in tag.get("events") or ["*"]:
+                if e not in merged["events"]:
+                    merged["events"].append(e)
+    client = {"schema": "pytagmanager.client_tags.v1", "tags": list(by_id.values())}
+    if client_tags_out:
+        Path(client_tags_out).write_text(_json.dumps(client, indent=2))
+    findings = check(_json.loads(Path(server_tags).read_text()), client)
+    for f in findings:
+        click.echo(f"{f['severity'].upper():6} {f['rule']}  {f['tag_id']}: {f['message']}")
+        click.echo(f"       fix: {f['fix']}")
+    if not findings:
+        click.echo("No overlap between the browser and server-side tags.")
+    raise SystemExit(int(any(f["severity"] == "high" for f in findings)))
 
 
 if __name__ == "__main__":

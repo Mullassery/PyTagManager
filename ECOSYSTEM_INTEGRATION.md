@@ -23,7 +23,11 @@ routing.
 | Segmentation/scoring | ClusterAudienceKit |
 | Reverse ETL/activation and PII masking | PyReverseETL |
 | CRM records/RBAC/webhooks | Squid-CRM |
-| Alternative Rust-native fetching/extraction | QuillSift (not used) |
+| Schema-validated LLM extraction from page content | QuillSift (optional extra, extraction only; never crawls) |
+| Audit history across crawls | MudFish snapshot store (opt-in `--snapshot-store`) |
+| Server-side GTM audit; browser/server overlap from the server side | PyTagShield (optional manifest; same overlap rules) |
+| App journeys (Android/iOS) | OmniPilot (optional; drives the app, no tag collection) |
+| One report across all of the above | PyTagManager `site-audit` |
 
 PyTagManager must remain standalone-usable without PyTagShield or any other
 ecosystem service. No sibling package is a mandatory dependency.
@@ -82,7 +86,8 @@ Statuses: **VERIFIED**, **PARTIAL**, **MISSING**, **BLOCKED**, **NOT APPLICABLE*
 | PyReverseETL | none | Collection deliberately does not perform activation or destination routing | **NOT APPLICABLE for core / BLOCKED with Squid-CRM** | Activation/CRM sync belongs to PyReverseETL/PyTagShield. Squid-CRM integration is blocked on an `Idempotency-Key` header and a per-record payload contract. |
 | Squid-CRM | none | No customer-record or RBAC contract exists here | **BLOCKED for writes / NOT APPLICABLE for core** | No write-key auth on the edge gateway and no schema registration for the blocked PyCustomerHub/PyReverseETL paths. CRM ownership stays in Squid-CRM. |
 | PyTagShield → Squid-CRM records | produce/consume | No live or contract-tested record path exists; audited PyTagShield server binary was a no-op | **UNVERIFIED / OPEN** | Consent attachment semantics are unresolved: records vs events vs both. Do not treat this as a supported delivery path. |
-| QuillSift | none | PyTagManager delegates crawl/fetch to MudFish; no QuillSift dependency or adapter | **NOT APPLICABLE** | Adding a second crawler path would duplicate MudFish and create conflicting SSRF/budget semantics. |
+| QuillSift | consume (optional) | `python/pytagmanager/datacheck.py`; `crawl --render --data-check-model`; extra `pytagmanager[quillsift]`; `tests/python/test_datacheck.py` | **IMPLEMENTED (optional)** | Used only to extract visible page values for the tracking-data check, from HTML PyTagManager already rendered; it never fetches or crawls, so MudFish still owns crawling, SSRF and budgets. Needs the QuillSift release with `extract_html` and caching. |
+| MudFish snapshot store | produce | `crawl --snapshot-store`; `crawl_site(snapshot_store=)`; `version_control/page_states.py`; Rust `crawl_integration` snapshot tests | **IMPLEMENTED (opt-in)** | Written through MudFish's own recorder, so `mudfish diff` and QuillSift's `extract_changed` read it unchanged. Pinned to an unreleased MudFish commit until MudFish#13-#16 are released. |
 | Internal Web/Android/iOS SDKs | produce/consume | Shared event v1 schema and fixtures in `schemas/events/v1/`; Web SDK and Swift checks pass | **PARTIAL** | Android build/device tests and iOS XCTest are unavailable in this environment; both must run in CI or a developer environment. |
 
 ## D. Implemented changes in this pass
@@ -309,8 +314,9 @@ Squid-CRM runtime dependency or credential path.
 - ClusterAudienceKit, PyReverseETL and Squid-CRM remain out of scope unless a
   concrete event/segment/activation contract is agreed. No speculative adapter
   should be added.
-- QuillSift should not be added as a second crawler without a design decision
-  that supersedes MudFish ownership.
+- QuillSift must not become a second crawler: it is used only as an optional
+  extractor over HTML PyTagManager has already rendered (`datacheck`).
+  MudFish keeps crawl/fetch ownership.
 
 ## I. Compatibility requirements and recommended next steps
 

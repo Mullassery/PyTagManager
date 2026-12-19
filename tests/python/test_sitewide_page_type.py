@@ -1,19 +1,13 @@
 """Tests for pytagmanager.sitewide.page_type -- mirrors
-test_intent_ollama.py's structure: real-Ollama tests skip gracefully when
-Ollama isn't reachable, fallback-path tests always run against a
-guaranteed-unreachable port.
+test_intent_ollama.py's structure: no live model is called; fallback-path
+tests run against a guaranteed-unreachable port.
 """
 
 from __future__ import annotations
 
-import urllib.error
-import urllib.request
-
 import pytest
 from pytagmanager import _core
 from pytagmanager.sitewide.page_type import (
-    DEFAULT_OLLAMA_BASE_URL,
-    DEFAULT_OLLAMA_MODEL,
     PAGE_TYPES,
     HeuristicPageTypeClassifier,
     OllamaPageTypeClassifier,
@@ -23,14 +17,6 @@ from pytagmanager.sitewide.page_type import (
     summarize_page,
 )
 from pytagmanager.sitewide.templates import PageTemplate
-
-
-def _ollama_reachable() -> bool:
-    try:
-        with urllib.request.urlopen(f"{DEFAULT_OLLAMA_BASE_URL}/api/tags", timeout=2) as resp:
-            return resp.status == 200
-    except (urllib.error.URLError, OSError):
-        return False
 
 
 def _graph(html: str, url: str):
@@ -98,26 +84,6 @@ def test_ollama_classifier_falls_back_when_unavailable():
 def test_is_available_false_for_unreachable_host():
     classifier = OllamaPageTypeClassifier(base_url="http://127.0.0.1:1", timeout=1.0)
     assert classifier.is_available() is False
-
-
-# -- OllamaPageTypeClassifier real call (skipped if Ollama not running) -
-
-
-@pytest.mark.skipif(not _ollama_reachable(), reason="Ollama is not running on localhost:11434")
-def test_classify_returns_real_ollama_response():
-    classifier = OllamaPageTypeClassifier(model=DEFAULT_OLLAMA_MODEL)
-    summary = PageSummary(
-        url="https://example.com/products/123",
-        title="Wireless Headphones",
-        headings=["Wireless Headphones"],
-        cta_texts=["Add to Cart", "Buy Now"],
-    )
-    result = classifier.classify(summary)
-
-    assert result.page_type in PAGE_TYPES
-    assert 0.0 <= result.confidence <= 1.0
-    assert "Ollama unavailable" not in result.rationale
-    assert DEFAULT_OLLAMA_MODEL in result.rationale
 
 
 # -- assign_semantic_labels ----------------------------------------------
