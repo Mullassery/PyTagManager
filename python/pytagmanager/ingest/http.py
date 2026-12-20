@@ -16,6 +16,10 @@ from .service import IngestService
 LOGGER = logging.getLogger("pytagmanager.ingest")
 
 
+#: Seconds a client may stay silent during the TLS handshake.
+TLS_HANDSHAKE_TIMEOUT = 10.0
+
+
 class IngestHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -32,8 +36,26 @@ class IngestHTTPServer(ThreadingHTTPServer):
     def get_request(self):
         sock, address = super().get_request()
         if self.ssl_context is not None:
-            sock = self.ssl_context.wrap_socket(sock, server_side=True)
+            # This runs in the accept loop, so it must not wait for the client:
+            # the handshake happens in the request's own thread.
+            try:
+                sock = self.ssl_context.wrap_socket(
+                    sock, server_side=True, do_handshake_on_connect=False
+                )
+            except OSError:
+                sock.close()
+                raise
         return sock, address
+
+    def finish_request(self, request, client_address) -> None:
+        if isinstance(request, ssl.SSLSocket):
+            request.settimeout(TLS_HANDSHAKE_TIMEOUT)
+            try:
+                request.do_handshake()
+            except OSError as exc:  # includes ssl.SSLError and timeouts
+                LOGGER.debug("TLS handshake with %s failed: %s", client_address[0], exc)
+                return
+        super().finish_request(request, client_address)
 
     def server_close(self) -> None:
         try:

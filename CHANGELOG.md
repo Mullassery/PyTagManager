@@ -12,6 +12,12 @@ file is a release-oriented complement to it, not a duplicate.
 
 ## [Unreleased]
 
+### Fixed
+
+- The ingest endpoint over TLS no longer stops for everyone while one client
+  connects and stays silent. The handshake now runs in that client's own thread
+  and is given up after 10 seconds of silence.
+
 ## [0.8.0] - 2026-12-14
 
 ### Added
