@@ -14,11 +14,19 @@ interaction → DOM mutation → dataLayer → GTM → analytics request → des
 
 When something breaks, you get a specific finding with evidence, a confidence level, and a remediation hint — not a raw event log to interpret by hand.
 
-[![CI](../PyTagManager/actions/workflows/ci.yml/badge.svg)](../PyTagManager/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/pytagmanager)](https://pypi.org/project/pytagmanager/)
-[![Python](https://img.shields.io/pypi/pyversions/pytagmanager)](https://pypi.org/project/pytagmanager/)
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
-[![Downloads](https://img.shields.io/pypi/dm/pytagmanager)](https://pypi.org/project/pytagmanager/)
+<!-- badges:start -->
+[![PyPI Version](https://img.shields.io/pypi/v/pytagmanager?logo=pypi&logoColor=white)](https://pypi.org/project/pytagmanager/)
+[![PyPI Downloads](https://img.shields.io/pypi/dm/pytagmanager?label=downloads%2Fmonth&logo=pypi&logoColor=white)](https://pypistats.org/packages/pytagmanager)
+[![Python Versions](https://img.shields.io/badge/python-3.10%2B-blue?logo=python&logoColor=white)](https://pypi.org/project/pytagmanager/)
+[![License](https://img.shields.io/github/license/Mullassery/PyTagManager)](https://github.com/Mullassery/PyTagManager/blob/main/LICENSE)
+
+[![CI](https://github.com/Mullassery/PyTagManager/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Mullassery/PyTagManager/actions/workflows/ci.yml)
+
+[![GitHub Stars](https://img.shields.io/github/stars/Mullassery/PyTagManager?style=social)](https://github.com/Mullassery/PyTagManager/stargazers)
+[![GitHub Forks](https://img.shields.io/github/forks/Mullassery/PyTagManager?style=social)](https://github.com/Mullassery/PyTagManager/forks)
+[![Last Commit](https://img.shields.io/github/last-commit/Mullassery/PyTagManager)](https://github.com/Mullassery/PyTagManager/commits/main)
+[![Open Issues](https://img.shields.io/github/issues/Mullassery/PyTagManager)](https://github.com/Mullassery/PyTagManager/issues)
+<!-- badges:end -->
 
 > **Status:** v0.6.1, actively developed and solo-maintained. The PyPI wheel is macOS arm64 only; other platforms build from source and need a Rust toolchain. The published test suite is 23 Rust tests + 737 Python tests, including real headless-Chromium runs. See [Limitations](#limitations) before relying on it in production.
 
