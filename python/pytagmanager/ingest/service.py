@@ -12,6 +12,7 @@ import ipaddress
 import re
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -104,10 +105,21 @@ class IngestResult:
 
 
 class TokenBucketLimiter:
-    def __init__(self, per_minute: int, *, capacity: int | None = None) -> None:
+    """Per-key token buckets, keeping at most ``max_keys`` keys.
+
+    When the table is full the least recently seen key is dropped; an
+    address that keeps sending stays tracked, and an idle one has usually
+    refilled anyway. The table used to be cleared outright, which gave
+    every limited address a full bucket again.
+    """
+
+    def __init__(
+        self, per_minute: int, *, capacity: int | None = None, max_keys: int = 10_000
+    ) -> None:
         self.rate = per_minute / 60.0
         self.capacity = float(capacity or per_minute)
-        self._buckets: dict[str, tuple[float, float]] = {}
+        self.max_keys = max_keys
+        self._buckets: OrderedDict[str, tuple[float, float]] = OrderedDict()
         self._lock = threading.Lock()
 
     def allow(self, key: str, *, now: float | None = None) -> bool:
@@ -120,13 +132,12 @@ class TokenBucketLimiter:
         with self._lock:
             tokens, updated = self._buckets.get(key, (self.capacity, current))
             tokens = min(self.capacity, tokens + max(0.0, current - updated) * self.rate)
-            if tokens < count:
-                self._buckets[key] = (tokens, current)
-                return False
-            if len(self._buckets) > 10_000:
-                self._buckets.clear()
-            self._buckets[key] = (tokens - count, current)
-            return True
+            allowed = tokens >= count
+            self._buckets[key] = (tokens - count if allowed else tokens, current)
+            self._buckets.move_to_end(key)
+            while len(self._buckets) > self.max_keys:
+                self._buckets.popitem(last=False)
+            return allowed
 
 
 class IngestService:

@@ -818,3 +818,29 @@ def test_http_health_reports_durable_dedupe_backend(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_rate_limiter_keeps_limiting_when_many_addresses_are_seen():
+    from pytagmanager.ingest.service import TokenBucketLimiter
+
+    limiter = TokenBucketLimiter(per_minute=1, max_keys=100)
+    assert limiter.allow("attacker", now=0.0)
+    assert not limiter.allow("attacker", now=0.1)
+    # Thousands of other addresses arrive; the limited one keeps sending.
+    for i in range(5_000):
+        limiter.allow(f"10.0.{i // 256}.{i % 256}", now=0.2)
+        if i % 50 == 0:
+            assert not limiter.allow("attacker", now=0.2)
+    assert not limiter.allow("attacker", now=0.3)
+    assert len(limiter._buckets) <= 100
+
+
+def test_rate_limiter_drops_the_least_recently_seen_address():
+    from pytagmanager.ingest.service import TokenBucketLimiter
+
+    limiter = TokenBucketLimiter(per_minute=60, max_keys=2)
+    limiter.allow("a", now=0.0)
+    limiter.allow("b", now=0.0)
+    limiter.allow("a", now=0.0)
+    limiter.allow("c", now=0.0)
+    assert list(limiter._buckets) == ["a", "c"]
