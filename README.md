@@ -45,6 +45,23 @@ Engineers answer those questions today by hand-inspecting pages, clicking throug
 
 **It is not a GTM replacement, a CDP, or an attribution/measurement platform.** GTM remains the tag manager. PyTagManager observes, explains, and proposes reviewable changes; it never activates anything in production on its own.
 
+## What is tested
+
+**Well**: automated tests run the real code, including failures, against the real database or service it needs. **Partly**: only some paths are tested, or a local stand-in replaces the outside service. **No**: no automated test runs it. Try anything not marked **Well** with your own setup before you rely on it.
+
+| Area | Tested | How | Not tested |
+|---|---|---|---|
+| Reviewing a GTM container, plans, dictionary | **Well** | Python tests with sample containers | Every kind of tag |
+| Diagnosis, tag scan, consent check | **Well** | A real Chromium on local test pages | Your site, and other browsers |
+| Performance experiments, Lighthouse | **Partly** | Real Chromium, and saved Lighthouse results | Real visitors |
+| Collecting events | **Partly** | Python tests over HTTP | Heavy use |
+| Google Tag Manager and GA4 | **Partly** | Stand-ins | Real accounts |
+| Web SDK | **Partly** | 11 tests with a simulated browser | Real browsers |
+| iOS and Android SDKs | **Partly** | iOS: 19 checks on a Mac. Android: built in CI | Real phones |
+| Page types by a local model | **Partly** | The fixed rules | The tests need one specific Ollama model |
+
+Last checked: 2026-12-23.
+
 ## Install
 
 Requires Python 3.10+.
