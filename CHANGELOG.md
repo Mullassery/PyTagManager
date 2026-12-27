@@ -12,6 +12,13 @@ file is a release-oriented complement to it, not a duplicate.
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-27
+
+### Changed
+
+- Package metadata names Georgi Mammen Mullassery as author and links to the
+  GitHub repository.
+
 ### Fixed
 
 - The ingest endpoint over TLS no longer stops for everyone while one client

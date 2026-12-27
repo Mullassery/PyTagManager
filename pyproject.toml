@@ -4,12 +4,18 @@ build-backend = "maturin"
 
 [project]
 name = "pytagmanager"
-version = "0.8.0"
+authors = [{ name = "Georgi Mammen Mullassery", email = "mullassery@gmail.com" }]
+version = "0.8.1"
 description = "Debugging and implementation intelligence for Google Tag Manager: inspect containers, diagnose runtime tracking, audit consent and script performance, and generate reviewable fixes"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 dependencies = ["click>=8.0"]
+
+[project.urls]
+Homepage = "https://github.com/Mullassery/PyTagManager"
+Repository = "https://github.com/Mullassery/PyTagManager"
+Issues = "https://github.com/Mullassery/PyTagManager/issues"
 
 [project.scripts]
 pytagmanager = "pytagmanager.cli:main"

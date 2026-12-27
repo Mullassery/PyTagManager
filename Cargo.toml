@@ -1,9 +1,11 @@
 [package]
 name = "pytagmanager"
-version = "0.8.0"
+version = "0.8.1"
+authors = ["Georgi Mammen Mullassery <mullassery@gmail.com>"]
 edition = "2021"
 description = "Rust core (crawler + semantic DOM graph engine) for PyTagManager"
 license = "Apache-2.0"
+repository = "https://github.com/Mullassery/PyTagManager"
 
 [lib]
 name = "_core"

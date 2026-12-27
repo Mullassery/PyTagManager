@@ -1,5 +1,11 @@
 {
   "name": "@pytagmanager/web-sdk",
+  "author": "Georgi Mammen Mullassery <mullassery@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Mullassery/PyTagManager.git",
+    "directory": "sdk/web"
+  },
   "version": "0.1.0",
   "description": "PyTagManager Web SDK for declarative event collection and consent-aware delivery",
   "license": "Apache-2.0",
