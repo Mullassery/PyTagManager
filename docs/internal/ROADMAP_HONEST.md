@@ -1,6 +1,7 @@
 # PyTagManager — Honest Status
 
-**Current Version:** v0.6.0 (published to PyPI 2026-10-22; supersedes v0.5.0,
+**Current Version:** v0.8.0 (published to PyPI 2026-12-14; follows v0.6.0,
+published 2026-10-22, which superseded v0.5.0,
 published 2026-10-19, which superseded v0.3.0, published 2026-10-04 with a
 `v0.3.0` git tag; macOS arm64 wheel only -- no Linux/Windows wheels, same
 disclosed gap as past releases)

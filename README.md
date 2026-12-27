@@ -28,7 +28,7 @@ When something breaks, you get a specific finding with evidence, a confidence le
 [![Open Issues](https://img.shields.io/github/issues/Mullassery/PyTagManager)](https://github.com/Mullassery/PyTagManager/issues)
 <!-- badges:end -->
 
-> **Status:** v0.6.1, actively developed and solo-maintained. The PyPI wheel is macOS arm64 only; other platforms build from source and need a Rust toolchain. The published test suite is 23 Rust tests + 737 Python tests, including real headless-Chromium runs. See [Limitations](#limitations) before relying on it in production.
+> **Status:** v0.8.0, actively developed and solo-maintained. The PyPI wheel is macOS arm64 only; other platforms build from source and need a Rust toolchain. The published test suite is 23 Rust tests + 737 Python tests, including real headless-Chromium runs. See [Limitations](#limitations) before relying on it in production.
 
 ## Why this exists
 
