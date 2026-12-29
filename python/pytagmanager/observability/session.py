@@ -18,6 +18,10 @@ from urllib.parse import parse_qsl, urlparse
 
 from typing_extensions import Self
 
+from pytagmanager.observability.analytics_requests import (
+    other_tracking_vendor,
+    parse_request_hits,
+)
 from pytagmanager.observability.events import TrackingEvent, redact_payload
 from pytagmanager.observability.scenario import ActionStep, Scenario
 from pytagmanager.observability.state import (
@@ -117,6 +121,9 @@ class ObservationSession:
         self.capture_all_network = capture_all_network
         self.max_network_events = max(1, int(max_network_events))
         self._network_event_count = 0
+        # In-flight requests, so their outcome is added to the event they made.
+        self._event_by_request: dict = {}
+        self._ga4_seen = False
         self._events: list[TrackingEvent] = []
         self._state_snapshots: list[RuntimeStateSnapshot] = []
         self._state_diffs: list[StateDiff] = []
@@ -140,6 +147,8 @@ class ObservationSession:
         self._page.expose_function("__ptm_emit", self._on_agent_event)
         self._page.add_init_script(_AGENT_JS_PATH.read_text())
         self._page.on("request", self._on_network_request)
+        self._page.on("response", self._on_network_response)
+        self._page.on("requestfailed", self._on_network_failure)
         return self
 
     def __exit__(self, *exc_info) -> None:
@@ -165,6 +174,7 @@ class ObservationSession:
     def _on_network_request(self, request) -> None:
         pattern = _classify_network_url(request.url)
         if pattern is None and not self.capture_all_network:
+            self._record_vendor_request(request)
             return
         if self.capture_all_network:
             if self._network_event_count >= self.max_network_events:
@@ -176,27 +186,70 @@ class ObservationSession:
             # only origin + path; the analytics branch below already redacts
             # recognized GA4/GTM query parameters by key.
             params = {}
+            hits = []
             parsed = urlparse(request.url)
             evidence_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
         else:
             params = redact_payload(_parse_query_params(request.url))
             evidence_url = request.url
-        self._events.append(
-            TrackingEvent.create(
-                source="network",
-                event_type="network_request",
-                event_name=params.get("en", ""),
-                page_url=self._page.url if self._page else "",
-                payload={
-                    "url": evidence_url,
-                    "method": request.method,
-                    "params": params,
-                    "network_pattern": pattern or "all",
-                    "resource_type": getattr(request, "resource_type", ""),
-                },
-                metadata={"capture_all_network": pattern is None},
-            )
+            try:
+                body = request.post_data
+            except Exception:  # a binary body
+                body = None
+            hits = [
+                {"event": h["event"], "params": redact_payload(h["params"])}
+                for h in parse_request_hits(request.url, body)
+            ]
+            if hits or "id=G-" in request.url:
+                self._ga4_seen = True
+        event = TrackingEvent.create(
+            source="network",
+            event_type="network_request",
+            event_name=params.get("en") or (hits[0]["event"] if hits else ""),
+            page_url=self._page.url if self._page else "",
+            payload={
+                "url": evidence_url,
+                "method": request.method,
+                "params": params,
+                "hits": hits,
+                "network_pattern": pattern or "all",
+                "resource_type": getattr(request, "resource_type", ""),
+            },
+            metadata={"capture_all_network": pattern is None},
         )
+        self._events.append(event)
+        self._event_by_request[request] = event
+
+    def _record_vendor_request(self, request) -> None:
+        """Another vendor's tracking request: evidence that an interaction
+        is tracked without GA4. The query string is not kept."""
+        vendor = other_tracking_vendor(request.url)
+        if vendor is None:
+            return
+        parsed = urlparse(request.url)
+        event = TrackingEvent.create(
+            source="network",
+            event_type="vendor_request",
+            event_name=vendor,
+            page_url=self._page.url if self._page else "",
+            payload={
+                "url": f"{parsed.scheme}://{parsed.netloc}{parsed.path}",
+                "method": request.method,
+                "vendor": vendor,
+            },
+        )
+        self._events.append(event)
+        self._event_by_request[request] = event
+
+    def _on_network_response(self, response) -> None:
+        event = self._event_by_request.pop(response.request, None)
+        if event is not None:
+            event.payload["status"] = response.status
+
+    def _on_network_failure(self, request) -> None:
+        event = self._event_by_request.pop(request, None)
+        if event is not None:
+            event.payload["failure"] = request.failure or "failed"
 
     def add_route(self, url_pattern: str, handler) -> None:
         """Expose Playwright's request interception for callers that need
@@ -324,6 +377,11 @@ class ObservationSession:
 
     def wait(self, seconds: float) -> None:
         self._page.wait_for_timeout(int(seconds * 1000))
+
+    @property
+    def ga4_seen(self) -> bool:
+        """Whether the page loaded or sent anything for a GA4 property."""
+        return self._ga4_seen
 
     @property
     def events(self) -> list[TrackingEvent]:

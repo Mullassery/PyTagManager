@@ -20,6 +20,18 @@ from dataclasses import dataclass, field
 from pytagmanager.analytics_api.models import GtmTag, GtmTrigger
 from pytagmanager.correlation.journey import TrackingJourney
 from pytagmanager.diagnostics.models import Diagnosis
+from pytagmanager.observability.analytics_requests import (
+    AUTOMATIC_EVENTS,
+    hit_signature,
+    hits_named,
+    pushed_values,
+    request_failure,
+    request_hits,
+    same_value,
+    sendable_values,
+    sent_values,
+)
+from pytagmanager.observability.events import TrackingEvent, is_sensitive_key
 from pytagmanager.observability.scenario import Expectation
 from pytagmanager.observability.state import StateDiff
 from pytagmanager.recommend.models import TrackingRecommendation
@@ -70,6 +82,9 @@ class DiagnosticContext:
     # that happened alongside it via this list, not a dict, since the same
     # selector can be exercised more than once in a session.
     state_diffs: list[StateDiff] = field(default_factory=list)
+    # Whether any audited page loaded or sent anything for a GA4 property.
+    # None: not known, so GA4 is assumed to be expected.
+    ga4_seen: bool | None = None
 
     def __post_init__(self) -> None:
         # CSS attribute selectors are quote-style-agnostic
@@ -269,7 +284,7 @@ def rule_gtm_tag_not_executed(journey: TrackingJourney, ctx: DiagnosticContext) 
     if trigger is None:
         return None
     matching_tags = [t for t in ctx.gtm_tags if trigger.trigger_id in t.firing_trigger_ids]
-    if not matching_tags or journey.stage_present("network") or journey.stage_present("gtm"):
+    if not matching_tags or _ga4_requests(journey) or journey.stage_present("gtm"):
         return None
     return Diagnosis(
         severity="critical",
@@ -289,26 +304,51 @@ def _consent_denied(journey: TrackingJourney) -> bool:
     )
 
 
+def _ga4_requests(journey: TrackingJourney) -> list[TrackingEvent]:
+    """The journey's requests that carry GA4 hits, delivered or not."""
+    return [e for e in journey.events_of_type("network_request") if request_hits(e)]
+
+
+def _tracked_by_another_vendor(journey: TrackingJourney, ctx: DiagnosticContext) -> bool:
+    """The site shows no sign of GA4, and this interaction did reach
+    another analytics or advertising vendor."""
+    return ctx.ga4_seen is False and any(
+        request_failure(e) is None for e in journey.events_of_type("vendor_request")
+    )
+
+
 def rule_missing_analytics_request(
     journey: TrackingJourney, ctx: DiagnosticContext
 ) -> Diagnosis | None:
     if not (journey.stage_present("datalayer") or journey.stage_present("gtm")):
         return None
     observed = _first_event_name(journey, "datalayer_push") or journey.business_event
-    if not journey.stage_present("network"):
-        if _consent_denied(journey):
-            # rule_consent_blocking already explains this more specifically;
+    if not _ga4_requests(journey):
+        if _consent_denied(journey) or _tracked_by_another_vendor(journey, ctx):
+            # A denied consent is explained by rule_consent_blocking;
             # reporting both would be a redundant pair of warnings for the
             # same underlying symptom.
             return None
+        if ctx.ga4_seen is False:
+            return Diagnosis(
+                severity="warning",
+                root_cause="missing_ga4_request",
+                message="An event was generated but no GA4 request was observed, and no page loaded GA4. "
+                "This is expected if the site uses another analytics tool.",
+                rule_name="missing_analytics_request",
+                details={"event": observed, "ga4_seen": False},
+                confidence="Possible",
+            )
         return Diagnosis(
             severity="warning",
             root_cause="missing_ga4_request",
-            message="GTM tag executed but no corresponding GA4 network request was observed.",
+            message="An event was generated but no corresponding GA4 network request was observed.",
             rule_name="missing_analytics_request",
             details={"event": observed},
             confidence="Confirmed",
         )
+    if not journey.stage_present("network"):
+        return None  # rule_analytics_request_failed explains it
     ingested = ctx.ga4_ingested(observed)
     if ingested is False:
         return Diagnosis(
@@ -322,19 +362,69 @@ def rule_missing_analytics_request(
     return None
 
 
-def rule_duplicate_analytics_request(
+def _hit_key(hit: dict) -> tuple[str, str]:
+    return (str(hit["params"].get("tid", "")), hit["event"])
+
+
+def rule_analytics_request_failed(
     journey: TrackingJourney, ctx: DiagnosticContext
 ) -> Diagnosis | None:
-    requests = journey.events_of_type("network_request")
-    if len(requests) <= 1:
+    """GA4 hits that were blocked or failed and that no other request
+    delivered (a retry that succeeded is not a loss)."""
+    requests = _ga4_requests(journey)
+    delivered = {
+        _hit_key(hit) for r in requests if request_failure(r) is None for hit in request_hits(r)
+    }
+    lost: set[str] = set()
+    errors: set[str] = set()
+    for request in requests:
+        error = request_failure(request)
+        names = {h["event"] for h in request_hits(request) if _hit_key(h) not in delivered}
+        if error and names:
+            lost |= names
+            errors.add(error)
+    if not errors:
         return None
     return Diagnosis(
         severity="warning",
-        root_cause="duplicate_analytics_request",
-        message="Possible duplicate analytics implementation: multiple analytics requests observed for one business action.",
-        rule_name="duplicate_analytics_request",
-        details={"request_count": len(requests)},
+        root_cause="ga4_request_failed",
+        message="A GA4 request was sent but it was blocked or failed, so its data never arrived.",
+        rule_name="analytics_request_failed",
+        details={"events": sorted(lost), "errors": sorted(errors)},
         confidence="Confirmed",
+    )
+
+
+def rule_duplicate_analytics_request(
+    journey: TrackingJourney, ctx: DiagnosticContext
+) -> Diagnosis | None:
+    """The same GA4 event sent more than once for one action. Different
+    events are not duplicates, and neither are failed attempts."""
+    by_event: dict[str, list[dict]] = {}
+    for request in _ga4_requests(journey):
+        if request_failure(request) is None:
+            for hit in request_hits(request):
+                by_event.setdefault(hit["event"], []).append(hit)
+    repeated = {name: hits for name, hits in by_event.items() if len(hits) > 1}
+    if not repeated:
+        return None
+    # An identical hit to the same property is certainly a duplicate. The
+    # same event with other values, or to a second property, may be meant.
+    identical = any(
+        len({(_hit_key(h), hit_signature(h["params"])) for h in hits}) < len(hits)
+        for hits in repeated.values()
+    )
+    return Diagnosis(
+        severity="warning",
+        root_cause="duplicate_analytics_request",
+        message="Possible duplicate analytics implementation: the same GA4 event was sent more than once "
+        "for one business action.",
+        rule_name="duplicate_analytics_request",
+        details={
+            "request_count": sum(len(hits) for hits in repeated.values()),
+            "events": sorted(repeated),
+        },
+        confidence="Confirmed" if identical else "Possible",
     )
 
 
@@ -359,9 +449,9 @@ def rule_duplicate_datalayer_event(
 
 
 def rule_consent_blocking(journey: TrackingJourney, ctx: DiagnosticContext) -> Diagnosis | None:
-    if journey.stage_present("network") or not journey.stage_present("datalayer"):
+    if _ga4_requests(journey) or not journey.stage_present("datalayer"):
         return None
-    if not _consent_denied(journey):
+    if not _consent_denied(journey) or _tracked_by_another_vendor(journey, ctx):
         return None
     return Diagnosis(
         severity="warning",
@@ -391,25 +481,28 @@ def rule_js_error_blocking(journey: TrackingJourney, ctx: DiagnosticContext) -> 
     )
 
 
+def _hits_for_push(journey: TrackingJourney, push: TrackingEvent) -> list[dict]:
+    """The hits to compare a push with: those of the same name or, when a
+    tag renames the event, the journey's other business hits."""
+    requests = _ga4_requests(journey)
+    named = hits_named(requests, push.event_name) if push.event_name else []
+    return named or [
+        h for r in requests for h in request_hits(r) if h["event"] not in AUTOMATIC_EVENTS
+    ]
+
+
 def rule_parameter_loss(journey: TrackingJourney, ctx: DiagnosticContext) -> Diagnosis | None:
     pushes = journey.events_of_type("datalayer_push")
-    requests = journey.events_of_type("network_request")
-    if not pushes or not requests:
+    if not pushes:
+        return None
+    hits = _hits_for_push(journey, pushes[0])
+    if not hits:
         return None
     # "items" is a structured ecommerce array, not a scalar that flows
     # through GA4 hit query params the same way -- it's validated
     # separately by rule_ecommerce_missing_parameters, not here.
-    upstream_params = {
-        k
-        for k, v in pushes[0].payload.items()
-        if k not in ("event", "items") and v not in (None, "")
-    }
-    downstream_params = set()
-    for request in requests:
-        params = request.payload.get("params", {})
-        for key in params:
-            downstream_params.add(key.removeprefix("ep."))
-    missing = upstream_params - downstream_params
+    received = {key for hit in hits for key in sent_values(hit["params"])}
+    missing = set(sendable_values(pushes[0].payload)) - received
     if not missing:
         return None
     return Diagnosis(
@@ -419,6 +512,38 @@ def rule_parameter_loss(journey: TrackingJourney, ctx: DiagnosticContext) -> Dia
         rule_name="parameter_loss",
         details={"missing_parameters": sorted(missing)},
         confidence="Possible",
+    )
+
+
+def rule_parameter_altered(journey: TrackingJourney, ctx: DiagnosticContext) -> Diagnosis | None:
+    """A parameter that reached GA4 with a different value than the push of
+    the same event. Values are reported for numbers only: text may hold
+    personal data."""
+    pushes = [p for p in journey.events_of_type("datalayer_push") if p.event_name]
+    requests = _ga4_requests(journey)
+    altered: dict[str, dict] = {}
+    for push in pushes:
+        # With several pushes of one event, which hit belongs to which push
+        # is unknown.
+        if sum(p.event_name == push.event_name for p in pushes) > 1:
+            continue
+        for hit in hits_named(requests, push.event_name):
+            sent = sent_values(hit["params"])
+            for key, value in sendable_values(push.payload).items():
+                if key not in sent or is_sensitive_key(key) or same_value(value, sent[key]):
+                    continue
+                numeric = isinstance(value, (int, float)) and not isinstance(value, bool)
+                altered[key] = {"pushed": value, "sent": sent[key]} if numeric else {}
+    if not altered:
+        return None
+    return Diagnosis(
+        severity="warning",
+        root_cause="parameter_altered",
+        message="A tracking parameter reached GA4 with a different value than the dataLayer had: "
+        f"{', '.join(sorted(altered))}.",
+        rule_name="parameter_altered",
+        details={"altered_parameters": altered},
+        confidence="Highly likely",
     )
 
 
@@ -450,7 +575,7 @@ def rule_ecommerce_missing_parameters(
     required = _ECOMMERCE_REQUIRED_PARAMS.get(push.event_name)
     if not required:
         return None
-    present = {key for key, value in push.payload.items() if value not in (None, "", [])}
+    present = {k for k, v in pushed_values(push.payload).items() if v not in (None, "", [])}
     missing = required - present
     if not missing:
         return None
@@ -554,11 +679,13 @@ REGISTRY: list[Callable[[TrackingJourney, DiagnosticContext], Diagnosis | None]]
     rule_event_name_mismatch,
     rule_gtm_tag_not_executed,
     rule_missing_analytics_request,
+    rule_analytics_request_failed,
     rule_duplicate_analytics_request,
     rule_duplicate_datalayer_event,
     rule_consent_blocking,
     rule_js_error_blocking,
     rule_parameter_loss,
+    rule_parameter_altered,
     rule_ecommerce_missing_parameters,
     rule_timing_delay,
     rule_pii_leak,

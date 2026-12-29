@@ -69,6 +69,8 @@ class JourneyStep:
     entries: list[TimelineEntry] = field(default_factory=list)
     error: str | None = None
     hosts: tuple[str, ...] = ()
+    # Analytics or advertising vendors other than Google that got data
+    other_vendors: tuple[str, ...] = ()
 
 
 def _listing(url: str) -> bool:
@@ -123,6 +125,7 @@ def capture_journey(
     timeline slice. A failed step is recorded and the journey continues."""
     from playwright.sync_api import sync_playwright
 
+    from pytagmanager.observability.analytics_requests import other_tracking_vendor
     from pytagmanager.runtime import interaction_probe
 
     out: list[JourneyStep] = []
@@ -134,9 +137,11 @@ def capture_journey(
             page = context.new_page()
             network: list[TimelineEntry] = []
             hosts: list[str] = []
+            others: list[str | None] = []
 
             def on_request(request) -> None:
                 hosts.append(urlsplit(request.url).hostname or "")
+                others.append(other_tracking_vendor(request.url))
                 try:
                     body = request.post_data
                 except Exception:
@@ -144,7 +149,13 @@ def capture_journey(
                 for hit in tt.parse_hit(request.url, body):
                     network.append(TimelineEntry(int(time.time() * 1000), hit["vendor"], hit))
 
+            def on_failed(request) -> None:
+                vendor = other_tracking_vendor(request.url)
+                if vendor in others:
+                    others[others.index(vendor)] = None  # its data never arrived
+
             page.on("request", on_request)
+            page.on("requestfailed", on_failed)
             in_page_seen = 0
             for step in steps:
                 net_mark, host_mark = len(network), len(hosts)
@@ -173,6 +184,7 @@ def capture_journey(
                         entries,
                         error,
                         tuple(sorted(set(hosts[host_mark:]) - {""})),
+                        tuple(sorted({v for v in others[host_mark:] if v})),
                     )
                 )
             context.close()
@@ -217,6 +229,7 @@ def analyze_journey(
     items_by_step: dict[str, set[str]] = {}
     currencies: dict[str, set[str]] = {}
     prev_host = start_host
+    uses_ga4 = any(e.kind == "ga4" for step in steps for e in step.entries)
     for step in steps:
         ga4 = [e for e in step.entries if e.kind == "ga4"]
         events = sorted({e.data["event"] for e in ga4})
@@ -243,7 +256,9 @@ def analyze_journey(
                 "Check the step's URL or selector (pass explicit steps for this site).",
             )
             continue
-        if not ga4 and step.name != "add_to_cart":
+        if not uses_ga4 and step.other_vendors:
+            pass  # the flow is measured with other tools; GA4 events do not apply
+        elif not ga4 and step.name != "add_to_cart":
             add(
                 "funnel.step_untracked",
                 "high",

@@ -560,6 +560,7 @@ def run_site_audit(
                 "type": tag_timeline.page_type(c.final_url, c.title, c.html),
                 "entries": list(c.entries),
                 "failed_hits": c.failed_hits,
+                "requests": c.requests,
             }
             for c in rendered_ok
         ]

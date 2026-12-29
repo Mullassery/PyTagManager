@@ -276,7 +276,8 @@ class PageCapture:
     set_cookies: tuple[str, ...] = ()
     requests: tuple[str, ...] = ()
     cors_responses: tuple[Mapping[str, Any], ...] = ()
-    # Tag hits whose request failed or was blocked ({"url", "error"})
+    # Tag, container and other vendors' requests that failed or were blocked
+    # ({"url", "error"})
     failed_hits: tuple[Mapping[str, Any], ...] = ()
 
     @property
@@ -338,6 +339,7 @@ def capture_pages(
             "The tag timeline needs Playwright: `pip install pytagmanager[diagnostics]` "
             "and `playwright install chromium`."
         ) from exc
+    from pytagmanager.observability.analytics_requests import other_tracking_vendor
     from pytagmanager.runtime import interaction_probe
 
     device = dict(interaction_probe.VIEWPORTS[viewport])
@@ -362,8 +364,10 @@ def capture_pages(
                 failed: list[dict[str, Any]] = []
 
                 def on_failed(request, failed=failed) -> None:
-                    if parse_hit(request.url, None) or re.search(
-                        r"/(gtm\.js|gtag/js)\b", request.url
+                    if (
+                        parse_hit(request.url, None)
+                        or re.search(r"/(gtm\.js|gtag/js)\b", request.url)
+                        or other_tracking_vendor(request.url)
                     ):
                         failed.append(
                             {"url": request.url[:200], "error": request.failure or "failed"}
@@ -1024,9 +1028,11 @@ def _has(params: Mapping[str, Any], field: str) -> bool:
 def check_collection_gaps(pages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Data that is not collected, across the audited pages.
 
-    `pages`: `{"url", "type", "entries", "failed_hits"}` per page.
+    `pages`: `{"url", "type", "entries", "failed_hits", "requests"}` per page.
 
     - `collection.page_untracked` (high): the page sent no GA4 or Meta hit.
+      Not reported when no audited page uses GA4 or Meta and this one did
+      send data to another analytics or advertising vendor.
     - `collection.tag_missing_on_page` (medium): a tag that fires on most
       audited pages did not fire here.
     - `collection.expected_event_missing` (medium): a product, cart or
@@ -1038,6 +1044,8 @@ def check_collection_gaps(pages: Sequence[Mapping[str, Any]]) -> list[dict[str, 
       blocked: the data never arrived.
     Returned as (url, rule, severity, message, evidence) dicts.
     """
+    from pytagmanager.observability.analytics_requests import other_tracking_vendor
+
     out: list[dict[str, Any]] = []
     tagged = [p for p in pages if any(e.kind in ("ga4", "meta") for e in p["entries"])]
     counts: dict[str, int] = {}
@@ -1049,14 +1057,27 @@ def check_collection_gaps(pages: Sequence[Mapping[str, Any]]) -> list[dict[str, 
         hits = [e for e in p["entries"] if e.kind in ("ga4", "meta")]
         url = p["url"]
         if not hits:
+            lost_urls = {f["url"] for f in p.get("failed_hits") or ()}
+            others = sorted(
+                {
+                    v
+                    for u in p.get("requests") or ()
+                    if u[:200] not in lost_urls and (v := other_tracking_vendor(u))
+                }
+            )
+            if others and not tagged:
+                continue  # the site is measured with other tools
             out.append(
                 {
                     "url": url,
                     "rule": "collection.page_untracked",
                     "severity": "high",
-                    "message": "The page sent no GA4 or Meta hit: visits to it are not collected.",
+                    "message": f"The page sent no GA4 or Meta hit, unlike {len(tagged)} other audited page(s); "
+                    f"it did send data to {', '.join(others)}."
+                    if others
+                    else "The page sent no GA4 or Meta hit: visits to it are not collected.",
                     "fix": "Check the page loads the GTM container (and that no error stops it).",
-                    "evidence": {},
+                    "evidence": {"other_vendors": others} if others else {},
                 }
             )
             continue

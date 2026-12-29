@@ -82,6 +82,23 @@ file is a release-oriented complement to it, not a duplicate.
 - MudFish crates are pinned to an unreleased commit (MudFish#16) until
   MudFish#13-#16 are released; this PR stays a draft until then.
 
+### Fixed
+
+- Wrong results in `diagnose` and `site-audit`:
+  - A site measured with another analytics tool is no longer reported as
+    missing GA4 (`missing_ga4_request`, `collection.page_untracked`,
+    `funnel.step_untracked`) when its own tracking request was sent.
+  - `parameter_loss` understands GA4's parameter names (`cu`, `epn.`, `up.`)
+    and the `ecommerce` object of a GTM push, as does
+    `ecommerce_missing_parameters`.
+  - GA4 events sent in a POST body, including batches, are read.
+  - A GA4 request that was blocked, failed or answered with an error is
+    reported as `ga4_request_failed` instead of counting as delivered.
+  - `duplicate_analytics_request` needs the same event twice; different events
+    from one action, and `gtm.js` loads, are not duplicates.
+- New `diagnose` finding `parameter_altered`: a value that reached GA4
+  different from the dataLayer's.
+
 ## [0.8.0] - 2026-12-14
 
 ### Added

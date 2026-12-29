@@ -406,11 +406,7 @@ def _event_result(
     selectors = tuple(
         sorted({journey.anchor_selector for journey, _ in matches if journey.anchor_selector})
     )
-    network_observed = any(
-        event.event_type == "network_request"
-        for journey, _ in matches
-        for event in journey.observations
-    )
+    network_observed = any(journey.stage_present("network") for journey, _ in matches)
 
     if spec.page_contains:
         matching_pages = [page for page in pages if spec.page_contains.lower() in page.lower()]

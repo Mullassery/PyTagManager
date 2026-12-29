@@ -148,6 +148,13 @@ _RECOMMENDATIONS = {
         "Verify the analytics tag fires and that consent, trigger conditions, or client-side blocking "
         "is not suppressing the network request."
     ),
+    "ga4_request_failed": (
+        "Check the collection endpoint, content security policy and any blocker on the path, then rerun "
+        "the diagnosis."
+    ),
+    "parameter_altered": (
+        "Compare the GTM variable and tag mapping for the parameter with the dataLayer value it reads."
+    ),
     "duplicate_datalayer_event": (
         "Remove the duplicate dataLayer push and ensure the interaction handler or GTM tag fires once."
     ),

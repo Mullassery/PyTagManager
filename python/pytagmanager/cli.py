@@ -1000,6 +1000,7 @@ def diagnose(
     needs_page_html = detect_duplicate_tags or tag_graph
     needs_page_traces = detect_duplicate_tags or detect_server_side_tagging or tag_graph
 
+    ga4_seen = False
     for page_url, scenarios, recs in pages_and_scenarios:
         with ObservationSession(
             headless=headless,
@@ -1014,6 +1015,7 @@ def diagnose(
                 session.run_scenario(scenario)
                 session.wait(duration)
             events = session.events
+            ga4_seen = ga4_seen or session.ga4_seen
             all_state_diffs.extend(session.state_diffs)
             page_html = session.capture_html() if needs_page_html else None
         journeys = correlate_events(events, window_seconds=correlation_window)
@@ -1042,6 +1044,7 @@ def diagnose(
         gtm_tags=gtm_tags,
         ga4_ingestion=ga4_ingestion,
         state_diffs=all_state_diffs,
+        ga4_seen=ga4_seen,
     )
     diagnosed = diagnose_journeys(all_journeys, ctx)
     sdr_validation = None
