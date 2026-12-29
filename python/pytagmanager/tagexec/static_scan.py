@@ -17,12 +17,10 @@ regex-guess "is this GTM load wrapped in a consent/click/DOM-ready gate"
 from source structure alone; that would be a confidence-free guess dressed
 up as analysis.
 
-The vendor signature list below is curated, not exhaustive -- it covers
-the vendors `docs/VISION.md` §17 names by name (GA4, Google Ads,
-Floodlight, Meta Pixel, Adobe Analytics/AEP) plus a handful of common
-analytics/experimentation/chat/payment SDKs, matched on well-known
-script-src/API-call patterns. A vendor absent from this list is simply not
-detected -- never silently reported as "not present."
+What counts as a vendor comes from the provider registry
+(`pytagmanager.providers`), which every other scanner uses too. A vendor
+absent from it is simply not detected -- never silently reported as "not
+present."
 
 **Matches structurally, not by raw substring.** `_TagSourceExtractor`
 (a stdlib `html.parser.HTMLParser`) extracts real `<script src>`/
@@ -41,11 +39,15 @@ element actually present in the DOM.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from html.parser import HTMLParser
 
-_GTM_LOADER_PATTERN = re.compile(r"googletagmanager\.com/gtm\.js\?id=(GTM-[A-Z0-9]+)")
-_GTM_NOSCRIPT_PATTERN = re.compile(r"googletagmanager\.com/ns\.html\?id=(GTM-[A-Z0-9]+)")
+from pytagmanager.providers import ProviderMatch, registry
+from pytagmanager.providers.google import GTM, GTM_NOSCRIPT
+
+# A script line that is only a comment: code that does not run.
+_COMMENT_LINE = re.compile(r"^[ \t]*(?://.*|/\*(?:(?!\*/).)*\*/[ \t]*)$", re.MULTILINE)
 
 
 class _TagSourceExtractor(HTMLParser):
@@ -98,57 +100,10 @@ def _extract(html: str) -> _TagSourceExtractor:
     return parser
 
 
-# (vendor, category, regex) -- category taxonomy per docs/VISION.md §17:
-# analytics/ads/experimentation/personalization/heatmap/chat/payment/video.
-_VENDOR_SIGNATURES: list[tuple[str, str, re.Pattern[str]]] = [
-    (
-        "GA4",
-        "analytics",
-        re.compile(r"googletagmanager\.com/gtag/js\?id=(G-[A-Z0-9]+)"),
-    ),
-    (
-        "GA4",
-        "analytics",
-        re.compile(r"gtag\(\s*['\"]config['\"]\s*,\s*['\"](G-[A-Z0-9]+)"),
-    ),
-    ("Google Ads", "ads", re.compile(r"googleadservices\.com/pagead/conversion")),
-    (
-        "Google Ads",
-        "ads",
-        re.compile(r"gtag\(\s*['\"]config['\"]\s*,\s*['\"](AW-[0-9]+)"),
-    ),
-    ("Floodlight", "ads", re.compile(r"[a-z0-9.-]*\bfls\.doubleclick\.net")),
-    ("Meta Pixel", "ads", re.compile(r"connect\.facebook\.net/[^\"'\s]+/fbevents\.js")),
-    ("Meta Pixel", "ads", re.compile(r"fbq\(\s*['\"]init['\"]")),
-    ("Adobe Analytics", "analytics", re.compile(r"AppMeasurement\.js")),
-    ("Adobe Analytics", "analytics", re.compile(r"\.sc\.omtrdc\.net")),
-    ("Adobe Experience Platform", "analytics", re.compile(r"edge\.adobedc\.net")),
-    ("Adobe Launch/DTM", "analytics", re.compile(r"assets\.adobedtm\.com")),
-    ("Segment", "analytics", re.compile(r"cdn\.segment\.com/analytics\.js")),
-    ("Mixpanel", "analytics", re.compile(r"cdn\.mxpnl\.com")),
-    ("Amplitude", "analytics", re.compile(r"cdn\.amplitude\.com")),
-    ("Hotjar", "heatmap", re.compile(r"static\.hotjar\.com")),
-    ("Microsoft Clarity", "heatmap", re.compile(r"www\.clarity\.ms/tag")),
-    ("Optimizely", "experimentation", re.compile(r"cdn\.optimizely\.com")),
-    ("VWO", "experimentation", re.compile(r"dev\.visualwebsiteoptimizer\.com")),
-    ("Intercom", "chat", re.compile(r"widget\.intercom\.io")),
-    ("Drift", "chat", re.compile(r"js\.driftt\.com")),
-    ("Zendesk Chat", "chat", re.compile(r"static\.zdassets\.com")),
-    ("Stripe", "payment", re.compile(r"js\.stripe\.com")),
-    ("PayPal", "payment", re.compile(r"www\.paypal\.com/sdk/js")),
-    ("YouTube Embed API", "video", re.compile(r"www\.youtube\.com/iframe_api")),
-    ("Vimeo Player API", "video", re.compile(r"player\.vimeo\.com/api/player\.js")),
-    ("TikTok Pixel", "ads", re.compile(r"analytics\.tiktok\.com/i18n/pixel")),
-    ("LinkedIn Insight Tag", "ads", re.compile(r"snap\.licdn\.com/li\.lms-analytics")),
-]
-
-_EVIDENCE_SNIPPET_MAX_LEN = 200
-
-
 @dataclass(frozen=True)
 class GtmContainerDetection:
     container_id: str
-    load_mechanism: str  # "script_tag" | "noscript_iframe"
+    load_mechanism: str  # "script_tag" | "noscript_iframe" | "network_request"
 
 
 @dataclass(frozen=True)
@@ -156,6 +111,9 @@ class VendorDetection:
     vendor: str
     category: str
     evidence: str  # matched snippet, length-capped -- not raw page content
+    account_id: str | None = None  # pixel, property, site or container id
+    confidence: str = "high"  # high | medium | low
+    rule_version: str = "1"
 
     @property
     def identity_key(self) -> tuple[str, str]:
@@ -172,6 +130,8 @@ class StaticScanResult:
     page_url: str
     gtm_containers: tuple[GtmContainerDetection, ...]
     vendors: tuple[VendorDetection, ...]
+    # Providers seen in the page's network traffic (`with_network()`)
+    network: tuple[ProviderMatch, ...] = ()
 
     @property
     def gtm_container_ids(self) -> tuple[str, ...]:
@@ -180,10 +140,6 @@ class StaticScanResult:
     @property
     def has_multiple_gtm_containers(self) -> bool:
         return len(self.gtm_container_ids) > 1
-
-
-def _snippet(match: re.Match[str]) -> str:
-    return match.group(0)[:_EVIDENCE_SNIPPET_MAX_LEN]
 
 
 def _detect_gtm_containers(
@@ -200,13 +156,13 @@ def _detect_gtm_containers(
     # `scan_html()` is given pre-render/raw source HTML instead.
     seen: dict = {}
     for src in extractor.script_srcs:
-        match = _GTM_LOADER_PATTERN.search(src)
+        match = GTM.scripts[0].in_url(src)
         if match:
-            seen.setdefault(match.group(1), "script_tag")
+            seen.setdefault(match["id"], "script_tag")
     for src in extractor.iframe_srcs:
-        match = _GTM_NOSCRIPT_PATTERN.search(src)
+        match = GTM_NOSCRIPT.in_url(src)
         if match:
-            seen.setdefault(match.group(1), "noscript_iframe")
+            seen.setdefault(match["id"], "noscript_iframe")
     return tuple(
         GtmContainerDetection(container_id=container_id, load_mechanism=mechanism)
         for container_id, mechanism in sorted(seen.items())
@@ -221,18 +177,21 @@ def _detect_vendors(extractor: _TagSourceExtractor) -> tuple[VendorDetection, ..
     # conditionally-executed handler -- is still real "hard-coded vendor
     # implementation" evidence per docs/VISION.md §17, not a false
     # positive to filter out.
-    haystacks = (
-        list(extractor.script_srcs)
-        + list(extractor.iframe_srcs)
-        + list(extractor.inline_script_texts)
-    )
-    detections = []
-    for vendor, category, pattern in _VENDOR_SIGNATURES:
-        for haystack in haystacks:
-            for match in pattern.finditer(haystack):
-                detections.append(
-                    VendorDetection(vendor=vendor, category=category, evidence=_snippet(match))
-                )
+    detections = [
+        VendorDetection(
+            vendor=found.provider.name,
+            category=found.provider.category,
+            evidence=found.evidence,
+            account_id=found.account_id,
+            confidence=found.confidence,
+            rule_version=found.provider.version,
+        )
+        for found in registry.match_page(
+            [*extractor.script_srcs, *extractor.iframe_srcs],
+            [_COMMENT_LINE.sub("", text) for text in extractor.inline_script_texts],
+        )
+        if found.provider.id != GTM.id  # reported as containers
+    ]
     # Dedupe identical (vendor, evidence) pairs -- the same script tag can
     # be matched by more than one signature pass in rare cases, and a
     # vendor script referenced twice in markup is not two findings.
@@ -254,17 +213,32 @@ def scan_html(html: str, page_url: str) -> StaticScanResult:
     )
 
 
+def with_network(result: StaticScanResult, matches: Sequence[ProviderMatch]) -> StaticScanResult:
+    """`result` plus what the page's traffic showed: vendors that a bundle,
+    an iframe or a tag manager fired without leaving a snippet in the DOM,
+    and GTM containers loaded inside iframes."""
+    loaded = {i for m in matches if m.provider.id == GTM.id for i in m.account_ids}
+    containers = [
+        *result.gtm_containers,
+        *(
+            GtmContainerDetection(i, "network_request")
+            for i in loaded - set(result.gtm_container_ids)
+        ),
+    ]
+    return replace(
+        result,
+        gtm_containers=tuple(sorted(containers, key=lambda c: c.container_id)),
+        network=tuple(m for m in matches if m.provider.id != GTM.id),
+    )
+
+
 def classify_vendor_url(url: str) -> tuple[str, str] | None:
-    """(vendor, category) for a single URL (e.g. a script `src`), reusing
-    the same curated `_VENDOR_SIGNATURES` list `scan_html()` matches
-    against -- a public entry point so other modules (`perf/scripts.py`'s
-    script inventory, Phase 1.95 item 2) can classify one URL at a time
-    without reaching into this module's private internals. Returns None
-    if no signature matches, same "absent, not fabricated" discipline as
-    the rest of this module."""
-    for vendor, category, pattern in _VENDOR_SIGNATURES:
-        if pattern.search(url):
-            return (vendor, category)
+    """(vendor, category) of one URL (a script `src` or a request), or None
+    when no registered provider matches. GTM's own loader is reported as a
+    container, not a vendor."""
+    for match in registry.match(url):
+        if match.provider.id != GTM.id:
+            return (match.provider.name, match.provider.category)
     return None
 
 

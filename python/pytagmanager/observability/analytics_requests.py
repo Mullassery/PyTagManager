@@ -6,12 +6,14 @@ layer and the diagnosis rules so they agree on what counts as "a GA4 hit".
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 from pytagmanager.observability.events import TrackingEvent
+from pytagmanager.providers import registry
+from pytagmanager.providers.google import loads_google_tag
+from pytagmanager.providers.traffic import was_lost
 
 # Events gtag.js sends by itself; they say nothing about whether a business
 # event's own parameters arrived.
@@ -19,10 +21,6 @@ AUTOMATIC_EVENTS = frozenset(
     {"user_engagement", "scroll", "session_start", "first_visit", "page_view"}
 )
 
-_LOADER_RE = re.compile(r"/(gtm\.js|gtag/js)(\?|$)|googletagmanager\.com/a\?")
-_SCRIPT_PATH_RE = re.compile(r"\.(m?js|css|map|html?)$|^/tag/", re.IGNORECASE)
-_ADOBE_HOSTS = ("omtrdc.net", "2o7.net", "adobedc.net")
-_ADOBE_PATH_RE = re.compile(r"^/b/ss/|^/ee/(.+/)?v\d+/(interact|collect)$")
 
 # GA4 hit parameter -> the name the site uses in its dataLayer.
 _GA4_NAMES = {
@@ -58,7 +56,7 @@ _CONTROL_KEYS = frozenset(
 
 def is_loader(url: str) -> bool:
     """A request that loads or pings GTM/gtag.js: it carries no hit."""
-    return bool(_LOADER_RE.search(url))
+    return loads_google_tag(url)
 
 
 def parse_request_hits(url: str, body: str | None = None) -> list[dict[str, Any]]:
@@ -97,7 +95,7 @@ def request_failure(event: TrackingEvent) -> str | None:
     reported as aborted even when they arrive."""
     failure = event.payload.get("failure")
     if failure:
-        return None if "ERR_ABORTED" in str(failure) else str(failure)
+        return str(failure) if was_lost(str(failure)) else None
     status = event.payload.get("status")
     return f"HTTP {status}" if isinstance(status, int) and status >= 400 else None
 
@@ -110,24 +108,10 @@ def other_tracking_vendor(url: str) -> str | None:
     """The analytics or advertising vendor other than Google that this
     request sends data to, or None. Loading a vendor's script does not
     count: only a request that carries data shows its tracking works."""
-    from pytagmanager.cmp.tag_consent import DEFAULT_VENDOR_RULES
-    from pytagmanager.runtime.tag_timeline import _AD_HOSTS
-
-    parts = urlsplit(url)
-    host = (parts.hostname or "").lower()
-    if not host or _SCRIPT_PATH_RE.search(parts.path) or host.startswith(("cdn.", "static.")):
-        return None
-    if _ADOBE_PATH_RE.search(parts.path) or any(
-        host == h or host.endswith("." + h) for h in _ADOBE_HOSTS
-    ):
-        return "adobe"
-    for rule in DEFAULT_VENDOR_RULES:
-        if rule.vendor == "google" or not rule.matches(host, parts.path):
-            continue
-        # Advertising hosts also serve embeds and share buttons, so those
-        # need the path of a pixel as well.
-        if rule.purpose == "analytics" or _AD_HOSTS.search(url):
-            return rule.vendor
+    for match in registry.beacons(url):
+        provider = match.provider
+        if provider.purpose in ("analytics", "advertising") and provider.vendor != "google":
+            return provider.vendor
     return None
 
 

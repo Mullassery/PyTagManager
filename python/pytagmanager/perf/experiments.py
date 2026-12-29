@@ -10,7 +10,7 @@ heatmaps/A-B-testing. This module can only group by what's actually
 classifiable today: `tagexec.static_scan`'s vendor categories (analytics/
 ads/heatmap ["heatmaps"]/experimentation ["A-B-testing"]/chat/payment/
 video) plus a `tag_management` group matched directly by GTM loader URL
-(GTM containers aren't in the vendor signature list -- they're tracked
+(GTM containers aren't reported as vendors -- they're tracked
 separately in `tagexec.static_scan` -- so this one group is matched by
 pattern here instead of by `ScriptEntry.category`). `personalization`,
 `social`, and `consent` have no existing detector to group by and are not
@@ -32,7 +32,6 @@ specific run*, worded as an observation, not a general causal law.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
@@ -46,13 +45,13 @@ from pytagmanager.perf.scripts import (
     ScriptInventory,
     build_script_inventory,
 )
+from pytagmanager.providers.google import container_id
 
 GROUP_TAG_MANAGEMENT = "tag_management"
-_GTM_LOADER_PATTERN = re.compile(r"googletagmanager\.com/gtm\.js")
 
 
 def _script_group(script: ScriptEntry) -> str | None:
-    if _GTM_LOADER_PATTERN.search(script.url):
+    if container_id(script.url) or "googletagmanager.com/gtm.js" in script.url:
         return GROUP_TAG_MANAGEMENT
     return script.category
 

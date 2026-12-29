@@ -165,7 +165,7 @@ Every finding carries **severity** (how bad) and **confidence** (how sure the ru
 
 ### Tag Execution Graph and Test Candidates
 
-`scan-tags` detects GTM containers and 24 curated vendor signatures (GA4, Google Ads, Floodlight, Meta Pixel, Adobe, Segment, Mixpanel, Hotjar, Optimizely, and others), including late-injected scripts caught by a second DOM snapshot.
+`scan-tags` detects GTM containers, including ones served from your own domain or inside iframes, and 55 other technologies (GA4, Google Ads, Meta Pixel, Adobe, Segment, Matomo, Piano, Tealium, Hotjar, and others). It reads the page, a second DOM snapshot for late scripts, and the network traffic, and reports account IDs, evidence and confidence. Add your own vendors with `pytagmanager --providers FILE`. See [`docs/PROVIDERS.md`](docs/PROVIDERS.md).
 
 `--tag-graph` joins static scan nodes, interaction traces, duplicate findings, and server-side indicators into one graph. Every edge is labeled with an evidence level (`Observed`, `Inferred`, `Suspected`, `Unknown`, or `Not observed`) — never stronger than the underlying evidence. The graph can be exported as a standalone interactive HTML/SVG file.
 

@@ -10,7 +10,6 @@ callers who only need crawl/recommend/export (spec section 22).
 
 from __future__ import annotations
 
-import re
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -29,32 +28,10 @@ from pytagmanager.observability.state import (
     StateDiff,
     diff_state_snapshots,
 )
+from pytagmanager.providers import ProviderMatch, ProviderTraffic, registry
+from pytagmanager.providers.google import OBSERVED
 
 _AGENT_JS_PATH = Path(__file__).parent / "agent.js"
-
-# Analytics/GTM endpoint patterns to watch on the network layer -- a small
-# list rather than one hardcoded URL, since GA4 alone has several valid
-# collect endpoints (classic gtag.js hits, Measurement Protocol, regional
-# domains) and GTM's own loader/activity pings are separately useful signals.
-#
-# The last two entries are host-agnostic path-shape patterns, not anchored
-# to a specific domain: a first-party server-side GTM proxy (Phase 1.85
-# item 3, tagexec/server_side.py) commonly reuses GA4's own `/g/collect` /
-# `/mp/collect` path shape on the site's own domain -- if this observer only
-# ever captured known third-party hosts, a first-party-proxied collection
-# request would be silently invisible to the network_request event stream,
-# and server_side.py's first-party-endpoint detector would never have
-# anything to analyze in a real run.
-_ANALYTICS_URL_PATTERNS = [
-    re.compile(r"google-analytics\.com/g/collect"),
-    re.compile(r"google-analytics\.com/mp/collect"),
-    re.compile(r"analytics\.google\.com/g/collect"),
-    re.compile(r"googletagmanager\.com/gtm\.js"),
-    re.compile(r"googletagmanager\.com/gtag/js"),
-    re.compile(r"googletagmanager\.com/a\?"),
-    re.compile(r"/g/collect(\?|$)"),
-    re.compile(r"/mp/collect(\?|$)"),
-]
 
 _SOURCE_BY_EVENT_TYPE: dict[str, str] = {
     "click": "browser",
@@ -76,9 +53,9 @@ _DEFAULT_SCROLL_DEPTH_MILESTONES = [25, 50, 75, 90, 100]
 
 
 def _classify_network_url(url: str) -> str | None:
-    for pattern in _ANALYTICS_URL_PATTERNS:
-        if pattern.search(url):
-            return pattern.pattern
+    for rule in OBSERVED:
+        if rule.regex.search(url):
+            return rule.pattern
     return None
 
 
@@ -124,6 +101,7 @@ class ObservationSession:
         # In-flight requests, so their outcome is added to the event they made.
         self._event_by_request: dict = {}
         self._ga4_seen = False
+        self._traffic = ProviderTraffic(registry)
         self._events: list[TrackingEvent] = []
         self._state_snapshots: list[RuntimeStateSnapshot] = []
         self._state_diffs: list[StateDiff] = []
@@ -172,6 +150,7 @@ class ObservationSession:
         )
 
     def _on_network_request(self, request) -> None:
+        self._traffic.requested(request)
         pattern = _classify_network_url(request.url)
         if pattern is None and not self.capture_all_network:
             self._record_vendor_request(request)
@@ -242,11 +221,13 @@ class ObservationSession:
         self._event_by_request[request] = event
 
     def _on_network_response(self, response) -> None:
+        self._traffic.responded(response)
         event = self._event_by_request.pop(response.request, None)
         if event is not None:
             event.payload["status"] = response.status
 
     def _on_network_failure(self, request) -> None:
+        self._traffic.failed(request)
         event = self._event_by_request.pop(request, None)
         if event is not None:
             event.payload["failure"] = request.failure or "failed"
@@ -377,6 +358,12 @@ class ObservationSession:
 
     def wait(self, seconds: float) -> None:
         self._page.wait_for_timeout(int(seconds * 1000))
+
+    @property
+    def provider_matches(self) -> tuple[ProviderMatch, ...]:
+        """Every provider the page's requests belong to, from any frame: one
+        entry per provider, role and account."""
+        return self._traffic.matches
 
     @property
     def ga4_seen(self) -> bool:

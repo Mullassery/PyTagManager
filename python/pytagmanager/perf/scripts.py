@@ -25,7 +25,7 @@ this pass. `load_duration_ms` here is network fetch time (CDP
 name -- it is not JS execution/parse time.
 
 Business-purpose classification reuses `tagexec.static_scan.
-classify_vendor_url()` (Phase 1.85's curated vendor signature list) rather
+classify_vendor_url()` (the provider registry) rather
 than a second, duplicate classifier.
 """
 

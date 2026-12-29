@@ -20,6 +20,9 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from pytagmanager.providers import registry
+from pytagmanager.providers.google import GTM
+
 from .container import _items, _version
 
 SEVERITY_ORDER = ("critical", "high", "medium", "low", "informational")
@@ -193,13 +196,6 @@ _HARDCODED_ANALYTICS_RE = re.compile(
     re.IGNORECASE,
 )
 _NESTED_CONTAINER_RE = re.compile(r"googletagmanager\.com/gtm\.js", re.IGNORECASE)
-_MARKETING_HTML_RE = re.compile(
-    r"\bfbq\(|connect\.facebook\.net|\bttq\.|analytics\.tiktok\.com|snap\.licdn\.com"
-    r"|_linkedin_partner_id|bat\.bing\.com|\buetq\b|static\.ads-twitter\.com|\btwq\("
-    r"|\bpintrk\(|googleadservices\.com|doubleclick\.net|criteo|taboola|outbrain"
-    r"|sc-static\.net|\bsnaptr\(",
-    re.IGNORECASE,
-)
 _RE2_UNSUPPORTED_RE = re.compile(r"\(\?<?[=!]|\\[1-9]")
 _REGEX_FILTER_TYPES = frozenset({"MATCH_REGEX", "MATCH_REGEX_IGNORE_CASE"})
 # Trigger types that can fire many times on one page load.
@@ -223,12 +219,6 @@ _ONCE_NATURAL_EVENTS = frozenset(
 )
 # Tag types that send with sendBeacon/keepalive and survive navigation.
 _BEACON_TAG_TYPES = frozenset({"gaawe", "googtag", "gaawc"})
-_PIXEL_BASE_RE = re.compile(
-    r"fbq\(\s*['\"]init|\bttq\.load\(|pintrk\(\s*['\"]load|_linkedin_partner_id"
-    r"|bat\.bing\.com/bat\.js|snaptr\(\s*['\"]init|twq\(\s*['\"](?:init|config)"
-    r"|static\.hotjar\.com|clarity\.ms/tag",
-    re.IGNORECASE,
-)
 _BUILTIN_TRIGGER_TYPES = {
     "2147479553": "PAGEVIEW",
     "2147479572": "CONSENT_INIT",
@@ -1424,7 +1414,9 @@ def analyze_container(
             and firing_option == "ONCE_PER_LOAD"
             and repeatable
             and tag_type not in _GOOGLE_CONFIG_TYPES
-            and not (_PIXEL_BASE_RE.search(html) if isinstance(html, str) else False)
+            and not (
+                registry.html_pattern("base_code").search(html) if isinstance(html, str) else False
+            )
             and not (isinstance(event_name_raw, str) and event_name_raw in _ONCE_NATURAL_EVENTS)
         ):
             out.add(
@@ -1441,7 +1433,7 @@ def analyze_container(
         if (
             not paused
             and isinstance(html, str)
-            and _PIXEL_BASE_RE.search(html)
+            and registry.html_pattern("base_code").search(html)
             and repeatable
             and firing_option != "ONCE_PER_LOAD"
         ):
@@ -1734,7 +1726,7 @@ def analyze_container(
                     (tag_id,),
                     name,
                 )
-            if _NESTED_CONTAINER_RE.search(html):
+            if _NESTED_CONTAINER_RE.search(html) or GTM.scripts[0].regex.search(html):
                 out.add(
                     "custom_html_nested_container",
                     "medium",
@@ -1758,7 +1750,7 @@ def analyze_container(
                     (tag_id,),
                     name,
                 )
-            match = _MARKETING_HTML_RE.search(html)
+            match = registry.html_pattern("html_markers").search(html)
             if match and "consent" not in name.lower():
                 marketing_html_tags.append((tag_id, name, match.group(0)))
                 if consent_configured and _consent_status(tag) != "NEEDED":

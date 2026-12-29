@@ -64,7 +64,7 @@ roadmap decision doesn't have to re-derive this from 2,000+ lines of planning do
   through the same `_core.parse_html()` the static crawl uses — no Rust changes
   needed. `screenshots.py` captures 4 real PNGs per page (desktop/mobile x
   above-fold/full-page). `sniffer.py` reuses `tagexec.static_scan.
-  classify_vendor_url()` (one vendor-signature list for the whole codebase) against
+  classify_vendor_url()` (backed by the provider registry, `docs/PROVIDERS.md`) against
   every outgoing request, plus a real `window.dataLayer` read. `interactions.py`
   clicks/hovers/scrolls the top-N highest-confidence recommended elements (fresh
   browser context per candidate, bounding cost) and reports real DOM-mutation counts

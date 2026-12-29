@@ -34,8 +34,10 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
-GOOGLE_COLLECT_HOSTS = ("google-analytics.com", "analytics.google.com")
-META_HOSTS = ("facebook.com", "facebook.net")
+from pytagmanager.providers import ProviderMatch, ProviderTraffic, registry
+from pytagmanager.providers.base import on_host
+from pytagmanager.providers.google import COLLECT_HOSTS, loads_google_tag
+from pytagmanager.providers.traffic import was_lost
 
 # Parameters that describe the hit rather than the event's values; ignored
 # when comparing two hits.
@@ -214,40 +216,26 @@ def parse_hit(url: str, post_data: str | None = None) -> list[dict[str, Any]]:
     """GA4 or Meta hits in one request (a GA4 request can batch several
     events, one per body line). Each hit has `vendor`, `tag_id`, `event`,
     `params` and `via` (`direct`, or the server-side GTM host)."""
-    parts = urlsplit(url)
-    host = (parts.hostname or "").lower()
-    shared = dict(parse_qsl(parts.query, keep_blank_values=True))
-    if _on(host, ("doubleclick.net",)):
-        return []  # Google Signals copies of a hit already counted, not a second path
-    if parts.path.endswith("/g/collect") and shared.get("tid", "").startswith("G-"):
-        via = "direct" if _on(host, GOOGLE_COLLECT_HOSTS) else host
-        lines = [ln for ln in (post_data or "").splitlines() if ln.strip()] or [""]
-        hits = []
-        for line in lines:
-            params = {**shared, **dict(parse_qsl(line, keep_blank_values=True))}
-            hits.append(
-                {
-                    "vendor": "ga4",
-                    "tag_id": f"ga4:{params['tid']}",
-                    "event": params.get("en", ""),
-                    "params": params,
-                    "via": via,
-                }
-            )
-        return hits
-    if parts.path.rstrip("/").endswith("/tr") and _on(host, META_HOSTS):
-        params = {**shared, **dict(parse_qsl(post_data or "", keep_blank_values=True))}
-        if params.get("id"):
-            return [
-                {
-                    "vendor": "meta",
-                    "tag_id": f"meta:{params['id']}",
-                    "event": params.get("ev", ""),
-                    "params": params,
-                    "via": "direct",
-                }
-            ]
-    return []
+    out = []
+    for match in registry.beacons(url, post_data):
+        vendor = match.provider.id
+        if vendor not in ("ga4", "meta"):
+            continue
+        host = _host(url)
+        via = "direct" if vendor == "meta" or on_host(host, COLLECT_HOSTS) else host
+        for hit in match.hits:
+            account = hit.params.get("tid" if vendor == "ga4" else "id")
+            if account:
+                out.append(
+                    {
+                        "vendor": vendor,
+                        "tag_id": f"{vendor}:{account}",
+                        "event": hit.event,
+                        "params": hit.params,
+                        "via": via,
+                    }
+                )
+    return out
 
 
 @dataclass(frozen=True)
@@ -279,6 +267,8 @@ class PageCapture:
     # Tag, container and other vendors' requests that failed or were blocked
     # ({"url", "error"})
     failed_hits: tuple[Mapping[str, Any], ...] = ()
+    # The marketing technologies the page's requests belong to
+    providers: tuple[ProviderMatch, ...] = ()
 
     @property
     def data_layer(self) -> list[Any]:
@@ -352,8 +342,10 @@ def capture_pages(
                 network: list[TimelineEntry] = []
                 requested: list[str] = []
                 cors: list[dict[str, Any]] = []
+                traffic = ProviderTraffic(registry)
 
-                def on_response(response, cors=cors) -> None:
+                def on_response(response, cors=cors, traffic=traffic) -> None:
+                    traffic.responded(response)
                     try:
                         headers = response.headers
                     except Exception:
@@ -363,17 +355,23 @@ def capture_pages(
 
                 failed: list[dict[str, Any]] = []
 
-                def on_failed(request, failed=failed) -> None:
+                def on_failed(request, failed=failed, traffic=traffic) -> None:
+                    traffic.failed(request)
+                    if not was_lost(request.failure):
+                        return
                     if (
                         parse_hit(request.url, None)
-                        or re.search(r"/(gtm\.js|gtag/js)\b", request.url)
+                        or loads_google_tag(request.url)
                         or other_tracking_vendor(request.url)
                     ):
                         failed.append(
                             {"url": request.url[:200], "error": request.failure or "failed"}
                         )
 
-                def on_request(request, network=network, requested=requested) -> None:
+                def on_request(
+                    request, network=network, requested=requested, traffic=traffic
+                ) -> None:
+                    traffic.requested(request)
                     requested.append(request.url)
                     try:
                         body = request.post_data
@@ -455,6 +453,7 @@ def capture_pages(
                             requests=tuple(requested),
                             cors_responses=tuple(cors),
                             failed_hits=tuple(failed),
+                            providers=traffic.matches,
                         )
                     )
                 except Exception as exc:  # one page must not stop the audit
@@ -902,14 +901,6 @@ def check_ga4_limits(entries: Sequence[TimelineEntry]) -> list[Finding]:
     return findings
 
 
-_AD_HOSTS = re.compile(
-    r"(facebook\.com/tr|googleadservices\.com|doubleclick\.net/pagead|googleads\.g\.doubleclick\.net|"
-    r"analytics\.tiktok\.com|px\.ads\.linkedin\.com|bat\.bing\.com|ct\.pinterest\.com|"
-    r"tr\.snapchat\.com|analytics\.twitter\.com|t\.co/i/adsct)",
-    re.IGNORECASE,
-)
-
-
 def check_consent(
     default: Sequence[TimelineEntry],
     gpc: Sequence[TimelineEntry] | None,
@@ -942,7 +933,9 @@ def check_consent(
             )
         )
     if gpc is not None:
-        ads = sorted({re.sub(r"[?#].*", "", u)[:120] for u in gpc_requests if _AD_HOSTS.search(u)})
+        ads = sorted(
+            {re.sub(r"[?#].*", "", u)[:120] for u in gpc_requests if registry.advertising(u)}
+        )
         if ads:
             findings.append(
                 Finding(

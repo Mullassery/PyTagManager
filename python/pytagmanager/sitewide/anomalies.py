@@ -23,6 +23,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from pytagmanager.correlation.journey import TrackingJourney
+from pytagmanager.providers.google import container_id
 from pytagmanager.sitewide.templates import PageTemplate
 
 _REPETITION_MULTIPLIER = (
@@ -40,10 +41,11 @@ class Anomaly:
 
 def _extract_gtm_container_id(journey: TrackingJourney) -> str | None:
     for request in journey.events_of_type("network_request"):
-        if "gtm.js" in request.payload.get("url", ""):
-            container_id = request.payload.get("params", {}).get("id")
-            if container_id:
-                return container_id
+        listed = str(request.payload.get("params", {}).get("id") or "")
+        if listed.startswith("GTM-"):
+            return listed
+        if found := container_id(request.payload.get("url", "")):
+            return found
     return None
 
 

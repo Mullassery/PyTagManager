@@ -226,7 +226,7 @@ at all.
 **Status: Implemented as observation/static analysis, not as a tag manager.**
 
 - `scan-tags` (`cli.py:927`) static code intelligence from rendered HTML:
-  GTM containers and 24+ hard-coded vendor signatures
+  GTM containers and the vendors in the provider registry (`docs/PROVIDERS.md`)
   (`tagexec/static_scan.py`), including delayed containers via before/after
   snapshots.
 - `diagnose --detect-duplicate-tags` (`tagexec/duplicates.py`) flags

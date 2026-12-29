@@ -40,6 +40,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
+from pytagmanager.providers.google import container_id, loads_google_tag
 from pytagmanager.runtime.tag_timeline import TimelineEntry
 
 _TEST_EVENT = re.compile(r"^(test|tst|debug|tmp|temp|dummy|sample)|test", re.IGNORECASE)
@@ -53,8 +54,8 @@ def _scripts(requests: Sequence[str]) -> dict[str, list[str]]:
     for u in requests:
         s = urlsplit(u)
         q = dict(parse_qsl(s.query))
-        if s.path.endswith("/gtm.js") and q.get("id"):
-            out["gtm"].append(q["id"])
+        if container := container_id(u):
+            out["gtm"].append(container)
         elif s.path.endswith("/gtag/js") and q.get("id"):
             out["gtag"].append(q["id"])
     return out
@@ -229,7 +230,7 @@ def check(
             {"resets": len(resets), "at_ms": [e.t - start for e in resets]},
         )
 
-    failed = [f for f in failed_requests if re.search(r"/(gtm\.js|gtag/js)\b", f.get("url", ""))]
+    failed = [f for f in failed_requests if loads_google_tag(f.get("url", ""))]
     if failed:
         add(
             "redflag.container_failed",

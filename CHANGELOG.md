@@ -14,6 +14,24 @@ file is a release-oriented complement to it, not a duplicate.
 
 ### Added
 
+- One vendor registry (`pytagmanager.providers`) replaces seven separate
+  lists, so every scanner recognises the same vendors. A provider matches a
+  request, parses it, identifies the account and classifies the event, with
+  confidence, evidence and a rule version. Query, form, multipart and JSON
+  bodies are read, and one request can belong to several providers. New
+  vendors include Matomo on your own domain, Piano, Tealium, Ensighten, Adobe
+  Target, ECID and Audience Manager, Adobe behind a first-party domain, X,
+  Reddit, Spotify, RTB House, and marketing automation tools.
+- `pytagmanager --providers FILE` and `registry.register()` add your own
+  vendors without code changes. See `docs/PROVIDERS.md`.
+- `scan-tags` also reports what it sees in network traffic, including iframes,
+  with account IDs, confidence and failed requests. JSON output gains
+  `network`, and `account_id`, `confidence` and `rule_version` per vendor.
+- `site-audit` lists the marketing technology seen, with accounts and whether
+  data was sent.
+- GTM containers served from the site's own domain are detected by
+  `scan-tags`, `diagnose`, `perf`, the red flags and the container audit.
+
 - Opt-in audit history (`crawl --snapshot-store DIR`, `crawl_site(snapshot_store=)`):
   each crawl is recorded in a MudFish snapshot store through MudFish's own
   recorder. Repeat audits revalidate stored pages (`--no-revalidate` to turn
@@ -84,6 +102,16 @@ file is a release-oriented complement to it, not a duplicate.
 
 ### Fixed
 
+- `site-audit` no longer reports a page as untracked when it is measured with
+  a tool it did not know, such as Piano or a self-hosted Matomo.
+- `site-audit` no longer reports a tag request as failed when the browser marks
+  it aborted after a `204` answer.
+- `scan-tags` ignores commented-out snippets and vendor URLs quoted inside
+  another URL. A pixel's script plus its init call is one install, so only a
+  second account is reported as a duplicate.
+- Vendor domains match whole domains, not parts of a host name. In the consent
+  audit, `bing.com` pages other than the Microsoft Ads endpoints are no longer
+  advertising.
 - The ingest endpoint over TLS no longer stops for everyone while one client
   connects and stays silent. The handshake now runs in that client's own thread
   and is given up after 10 seconds of silence.
