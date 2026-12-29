@@ -153,14 +153,16 @@ jobs:
       - name: Build wheel and source distribution
         run: |
           python -m pip install --upgrade pip maturin
-          maturin build --release --out dist-check
-          maturin sdist --out dist-check
+          # `dist` is git-ignored. In a folder that is not, the source package
+          # packs itself while it is written, until the disk is full.
+          maturin build --release --out dist
+          maturin sdist --out dist
 
       - name: Install wheel into a clean environment
         run: |
           python -m venv /tmp/pytagmanager-install
           /tmp/pytagmanager-install/bin/python -m pip install --upgrade pip
-          /tmp/pytagmanager-install/bin/python -m pip install dist-check/*.whl
+          /tmp/pytagmanager-install/bin/python -m pip install dist/*.whl
 
       - name: Smoke test installed CLI and CDN publication
         run: |
@@ -202,7 +204,7 @@ jobs:
         run: |
           python -m venv /tmp/pytagmanager-sdist-install
           /tmp/pytagmanager-sdist-install/bin/python -m pip install --upgrade pip
-          /tmp/pytagmanager-sdist-install/bin/python -m pip install dist-check/*.tar.gz
+          /tmp/pytagmanager-sdist-install/bin/python -m pip install dist/*.tar.gz
           /tmp/pytagmanager-sdist-install/bin/pytagmanager --help > /dev/null
           /tmp/pytagmanager-sdist-install/bin/python - <<'PY'
           import tempfile

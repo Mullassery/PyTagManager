@@ -14,11 +14,19 @@ interaction → DOM mutation → dataLayer → GTM → analytics request → des
 
 When something breaks, you get a specific finding with evidence, a confidence level, and a remediation hint — not a raw event log to interpret by hand.
 
-[![CI](../PyTagManager/actions/workflows/ci.yml/badge.svg)](../PyTagManager/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/pytagmanager)](https://pypi.org/project/pytagmanager/)
-[![Python](https://img.shields.io/pypi/pyversions/pytagmanager)](https://pypi.org/project/pytagmanager/)
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
-[![Downloads](https://img.shields.io/pypi/dm/pytagmanager)](https://pypi.org/project/pytagmanager/)
+<!-- badges:start -->
+[![PyPI Version](https://img.shields.io/pypi/v/pytagmanager?logo=pypi&logoColor=white)](https://pypi.org/project/pytagmanager/)
+[![PyPI Downloads](https://img.shields.io/pypi/dm/pytagmanager?label=downloads%2Fmonth&logo=pypi&logoColor=white)](https://pypistats.org/packages/pytagmanager)
+[![Python Versions](https://img.shields.io/badge/python-3.10%2B-blue?logo=python&logoColor=white)](https://pypi.org/project/pytagmanager/)
+[![License](https://img.shields.io/github/license/Mullassery/PyTagManager)](https://github.com/Mullassery/PyTagManager/blob/main/LICENSE)
+
+[![CI](https://github.com/Mullassery/PyTagManager/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Mullassery/PyTagManager/actions/workflows/ci.yml)
+
+[![GitHub Stars](https://img.shields.io/github/stars/Mullassery/PyTagManager?style=social)](https://github.com/Mullassery/PyTagManager/stargazers)
+[![GitHub Forks](https://img.shields.io/github/forks/Mullassery/PyTagManager?style=social)](https://github.com/Mullassery/PyTagManager/forks)
+[![Last Commit](https://img.shields.io/github/last-commit/Mullassery/PyTagManager)](https://github.com/Mullassery/PyTagManager/commits/main)
+[![Open Issues](https://img.shields.io/github/issues/Mullassery/PyTagManager)](https://github.com/Mullassery/PyTagManager/issues)
+<!-- badges:end -->
 
 > **Status:** v0.6.1, actively developed and solo-maintained. The PyPI wheel is macOS arm64 only; other platforms build from source and need a Rust toolchain. The published test suite is 23 Rust tests + 737 Python tests, including real headless-Chromium runs. See [Limitations](#limitations) before relying on it in production.
 
@@ -36,6 +44,23 @@ GTM Preview tells you what fired. It does not tell you:
 Engineers answer those questions today by hand-inspecting pages, clicking through Preview one journey at a time, and discovering regressions after reports look wrong. PyTagManager automates that loop and keeps the evidence attached.
 
 **It is not a GTM replacement, a CDP, or an attribution/measurement platform.** GTM remains the tag manager. PyTagManager observes, explains, and proposes reviewable changes; it never activates anything in production on its own.
+
+## What is tested
+
+**Well**: automated tests run the real code, including failures, against the real database or service it needs. **Partly**: only some paths are tested, or a local stand-in replaces the outside service. **No**: no automated test runs it. Try anything not marked **Well** with your own setup before you rely on it.
+
+| Area | Tested | How | Not tested |
+|---|---|---|---|
+| Reviewing a GTM container, plans, dictionary | **Well** | Python tests with sample containers | Every kind of tag |
+| Diagnosis, tag scan, consent check | **Well** | A real Chromium on local test pages | Your site, and other browsers |
+| Performance experiments, Lighthouse | **Partly** | Real Chromium, and saved Lighthouse results | Real visitors |
+| Collecting events | **Partly** | Python tests over HTTP | Heavy use |
+| Google Tag Manager and GA4 | **Partly** | Stand-ins | Real accounts |
+| Web SDK | **Partly** | 11 tests with a simulated browser | Real browsers |
+| iOS and Android SDKs | **Partly** | iOS: 19 checks on a Mac. Android: built in CI | Real phones |
+| Page types by a local model | **Partly** | The fixed rules | The tests need one specific Ollama model |
+
+Last checked: 2026-12-23.
 
 ## Install
 
