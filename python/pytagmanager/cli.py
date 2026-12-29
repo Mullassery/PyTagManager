@@ -41,8 +41,28 @@ from pytagmanager.version_control.snapshot import (
 
 
 @click.group()
-def main() -> None:
+@click.option(
+    "--providers",
+    "providers_path",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="JSON file with more vendors to detect (docs/PROVIDERS.md). Goes before the command.",
+)
+@click.pass_context
+def main(ctx: click.Context, providers_path: str | None) -> None:
     """PyTagManager: AI-native analytics implementation platform (v1: crawl -> DOM graph -> recommend -> export)."""
+    if providers_path is None:
+        return
+    from pathlib import Path
+
+    from pytagmanager.providers import load_providers, registry
+
+    try:
+        for provider in load_providers(Path(providers_path)):
+            registry.register(provider)
+            ctx.call_on_close(lambda id=provider.id: registry.unregister(id))
+    except (ValueError, OSError) as exc:
+        raise click.UsageError(f"--providers: {exc}") from exc
 
 
 def _parse_headers(raw_headers: tuple[str, ...]) -> list[tuple[str, str]]:
@@ -1322,7 +1342,11 @@ def scan_tags(
         build_static_scan_json,
         render_static_scan_report,
     )
-    from pytagmanager.tagexec.static_scan import detect_delayed_containers, scan_html
+    from pytagmanager.tagexec.static_scan import (
+        detect_delayed_containers,
+        scan_html,
+        with_network,
+    )
 
     click.echo(f"Loading {url}...", err=True)
     with ObservationSession(headless=headless, browser_name=browser) as session:
@@ -1330,10 +1354,12 @@ def scan_tags(
         baseline_html = session.capture_html()
         session.wait(wait_seconds)
         later_html = session.capture_html()
+        matches = session.provider_matches
 
     baseline = scan_html(baseline_html, url)
     result = scan_html(later_html, url)
     delayed = detect_delayed_containers(baseline, result)
+    result = with_network(result, matches)
 
     if output_format == "json":
         report = json.dumps(build_static_scan_json(result, delayed_container_ids=delayed), indent=2)

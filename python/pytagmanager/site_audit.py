@@ -54,6 +54,7 @@ from urllib.parse import urlsplit
 
 from pytagmanager.overlap import check as overlap_check
 from pytagmanager.overlap import client_tags_from_container
+from pytagmanager.providers import summarize
 from pytagmanager.runtime import tag_timeline
 
 REPORT_SCHEMA = "pytagmanager.site_audit.v1"
@@ -785,6 +786,7 @@ def run_site_audit(
         "paths": sorted(paths),
         "page_tags": page_tags,
         "vendor_hosts": sorted(vendor_pages),
+        "technologies": summarize(m for c in rendered_ok for m in c.providers),
         "cookie_names": sorted(cookies - {""}),
     }
 
@@ -1303,6 +1305,11 @@ def _overview(report: Mapping[str, Any]) -> list[str]:
     return lines
 
 
+def _cell(text: str) -> str:
+    """Text from a page, kept inside its table cell."""
+    return " ".join(text.split()).replace("|", "\\|")
+
+
 def render_markdown(report: Mapping[str, Any]) -> str:
     """The unified report as Markdown: stage status, then every finding
     ranked by severity, then what was resolved since the last audit."""
@@ -1379,6 +1386,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
                     "tags",
                     "page_tags",
                     "vendor_hosts",
+                    "technologies",
                     "cookie_names",
                     "steps",
                     "coverage",
@@ -1438,6 +1446,19 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             "",
             f"**Cookies ({len(browser.get('cookie_names') or [])}):** "
             + (", ".join(browser.get("cookie_names") or []) or "none"),
+        ]
+    if browser.get("technologies"):
+        lines += [
+            "",
+            "**Marketing technology seen on the network:**",
+            "",
+            "| Technology | Category | Accounts | Sent data | Confidence |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        lines += [
+            f"| {t['name']} | {t['category'].replace('_', ' ')} | {_cell(', '.join(t['accounts'])) or '-'} | "
+            f"{'yes' if t['sent_data'] else 'no, requests failed' if t['requests_failed'] else 'no, code loaded only'} | {t['confidence']} |"
+            for t in browser["technologies"]
         ]
     perf = report["stages"]["performance"]
     if perf["status"] == "ran" and perf.get("pages"):

@@ -36,51 +36,11 @@ from pytagmanager.cmp.models import (
     sanitize_url,
 )
 from pytagmanager.cmp.rules import analyze_cmp
+from pytagmanager.cmp.tag_consent import vendor_rules_from_registry
 from pytagmanager.observability.events import TrackingEvent
 from pytagmanager.observability.session import ObservationSession
 
 _CONSENT_ACTIONS = frozenset({"none", "accept", "reject"})
-
-_ANALYTICS_HOSTS = (
-    "google-analytics.com",
-    "analytics.google.com",
-    "segment.io",
-    "segment.com",
-    "amplitude.com",
-    "mixpanel.com",
-    "heap.io",
-    "fullstory.com",
-    "hotjar.com",
-    "matomo.cloud",
-    "plausible.io",
-    "clarity.ms",
-    "statcounter.com",
-    "simpleanalytics.com",
-    "umami.is",
-)
-
-_ADVERTISING_HOSTS = (
-    "doubleclick.net",
-    "googleadservices.com",
-    "googlesyndication.com",
-    "facebook.com",
-    "connect.facebook.net",
-    "tiktok.com",
-    "linkedin.com",
-    "snap.licdn.com",
-    "pinterest.com",
-    "criteo.com",
-    "criteo.net",
-    "taboola.com",
-    "outbrain.com",
-    "bing.com",
-    "adnxs.com",
-    "amazon-adsystem.com",
-    "quantserve.com",
-    "adsrvr.org",
-    "rubiconproject.com",
-    "pubmatic.com",
-)
 
 _CONSENT_HOSTS = (
     "cookiebot.com",
@@ -474,18 +434,17 @@ _COLLECTION_PATH_MARKERS = (
 def _classify_request(url: str, resource_type: str = "") -> str:
     lowered = url.lower()
     parsed = urlsplit(lowered)
-    host = parsed.netloc
+    host = parsed.hostname or ""
     path = parsed.path
     if any(name in host for name in _CONSENT_HOSTS):
         return "consent"
     if path.endswith(("/g/collect", "/mp/collect")):
         category = "analytics"
-    elif any(name in host for name in _ADVERTISING_HOSTS):
-        category = "advertising"
-    elif any(name in host for name in _ANALYTICS_HOSTS):
-        category = "analytics"
     else:
-        return "other"
+        rule = next((r for r in vendor_rules_from_registry() if r.matches(host, path)), None)
+        if rule is None:
+            return "other"
+        category = "advertising" if rule.purpose == "advertising" else "analytics"
     resource = (resource_type or "").lower()
     if resource in _NON_COLLECTION_RESOURCE_TYPES and not any(
         marker in path for marker in _COLLECTION_PATH_MARKERS

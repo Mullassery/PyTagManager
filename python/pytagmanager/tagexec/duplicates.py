@@ -106,7 +106,11 @@ def find_duplicate_candidates(scan: StaticScanResult) -> list[DuplicateCandidate
     for vendor in scan.vendors:
         by_vendor.setdefault(vendor.vendor, []).append(vendor)
     for vendor_name, detections in by_vendor.items():
-        distinct_evidence = {d.evidence for d in detections}
+        # The script and the init call of one install are two snippets for
+        # one account, so accounts decide when they are known.
+        distinct_evidence = {d.account_id for d in detections if d.account_id} or {
+            d.evidence for d in detections
+        }
         if len(distinct_evidence) > 1:
             candidates.append(
                 DuplicateCandidate(

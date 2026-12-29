@@ -42,10 +42,27 @@ def render_static_scan_report(
         for category in sorted(by_category):
             lines.append(f"  {category}:")
             for vendor in by_category[category]:
-                lines.append(f"    - {vendor.vendor} ({vendor.evidence})")
+                account = f" {vendor.account_id}" if vendor.account_id else ""
+                lines.append(
+                    f"    - {vendor.vendor}{account} ({vendor.evidence}) "
+                    f"[{vendor.confidence} confidence]"
+                )
         lines.append("")
     else:
         lines.append("No known vendor implementations detected.")
+        lines.append("")
+
+    if result.network:
+        lines.append(f"Seen in network traffic ({len(result.network)}):")
+        for match in result.network:
+            accounts = f" {', '.join(match.account_ids)}" if match.account_ids else ""
+            what = "sent data" if match.role == "beacon" else "loaded code"
+            if match.failed:
+                what = "request failed or was blocked"
+            lines.append(
+                f"  - {match.provider.name}{accounts}: {what} ({match.evidence}) "
+                f"[{match.confidence} confidence]"
+            )
         lines.append("")
 
     return "\n".join(lines)
@@ -67,9 +84,17 @@ def build_static_scan_json(
         ],
         "multiple_gtm_containers": result.has_multiple_gtm_containers,
         "vendors": [
-            {"vendor": v.vendor, "category": v.category, "evidence": v.evidence}
+            {
+                "vendor": v.vendor,
+                "category": v.category,
+                "evidence": v.evidence,
+                "account_id": v.account_id,
+                "confidence": v.confidence,
+                "rule_version": v.rule_version,
+            }
             for v in result.vendors
         ],
+        "network": [m.to_dict() for m in result.network],
     }
 
 

@@ -37,6 +37,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from pytagmanager.cmp.models import CmpEvidence, CmpFinding, RequestObservation
+from pytagmanager.providers import registry
 
 CONSENT_PURPOSES = frozenset(
     {
@@ -71,35 +72,18 @@ class VendorRule:
         return not self.path_markers or any(m in path for m in self.path_markers)
 
 
-# Ordered: the first matching rule wins, so specific rules come first.
-DEFAULT_VENDOR_RULES: tuple[VendorRule, ...] = (
-    VendorRule("google", "analytics", ("google-analytics.com", "analytics.google.com")),
-    VendorRule(
-        "google",
-        "advertising",
-        ("doubleclick.net", "googleadservices.com", "googlesyndication.com"),
-    ),
-    VendorRule("google", "analytics", ("googletagmanager.com",), ("/g/collect",)),
-    VendorRule("meta", "advertising", ("facebook.com", "facebook.net")),
-    VendorRule("tiktok", "advertising", ("tiktok.com", "tiktokw.us")),
-    VendorRule("linkedin", "advertising", ("linkedin.com", "licdn.com")),
-    VendorRule("microsoft", "advertising", ("bat.bing.com",)),
-    VendorRule("microsoft", "analytics", ("clarity.ms",)),
-    VendorRule("pinterest", "advertising", ("pinterest.com", "pinimg.com")),
-    VendorRule("snap", "advertising", ("snapchat.com", "sc-static.net")),
-    VendorRule("criteo", "advertising", ("criteo.com", "criteo.net")),
-    VendorRule("taboola", "advertising", ("taboola.com",)),
-    VendorRule("outbrain", "advertising", ("outbrain.com",)),
-    VendorRule("segment", "analytics", ("segment.io", "segment.com")),
-    VendorRule("amplitude", "analytics", ("amplitude.com",)),
-    VendorRule("mixpanel", "analytics", ("mixpanel.com",)),
-    VendorRule("heap", "analytics", ("heap.io", "heapanalytics.com")),
-    VendorRule("fullstory", "analytics", ("fullstory.com",)),
-    VendorRule("hotjar", "analytics", ("hotjar.com", "hotjar.io")),
-    VendorRule("posthog", "analytics", ("posthog.com",)),
-    VendorRule("matomo", "analytics", ("matomo.cloud",)),
-    VendorRule("plausible", "analytics", ("plausible.io",)),
-)
+def vendor_rules_from_registry() -> tuple[VendorRule, ...]:
+    """The registered providers as consent rules. The first match wins."""
+    return tuple(
+        VendorRule(p.vendor, p.purpose, p.hosts, p.host_paths)
+        for p in registry
+        if p.purpose and p.hosts
+    )
+
+
+# The built-in providers. ConsentTagAuditor also sees providers registered
+# later.
+DEFAULT_VENDOR_RULES: tuple[VendorRule, ...] = vendor_rules_from_registry()
 
 
 @dataclass(frozen=True)
@@ -246,12 +230,12 @@ class ConsentTagAuditor:
         record: Mapping[str, Any] | None = None,
         *,
         tags: Sequence[TagRequirement] = (),
-        vendor_rules: Sequence[VendorRule] = DEFAULT_VENDOR_RULES,
+        vendor_rules: Sequence[VendorRule] | None = None,
         now: datetime | None = None,
     ) -> None:
         self._record = _parse_record(record) if record is not None else None
         self._tags = tuple(tags)
-        self._rules = tuple(vendor_rules)
+        self._rules = tuple(vendor_rules_from_registry() if vendor_rules is None else vendor_rules)
         self._now = now
 
     def attribute(self, request: RequestObservation) -> _Attribution | None:

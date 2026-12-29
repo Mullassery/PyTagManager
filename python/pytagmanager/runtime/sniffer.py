@@ -4,8 +4,8 @@ guessed from source. This is what makes the differently-numbered Phase 5
 audit engine possible later -- "you can't find gaps without knowing what's
 already firing."
 
-Reuses `tagexec.static_scan.classify_vendor_url()` (the same curated
-vendor-signature list `scan-tags` and `perf/scripts.py` already match
+Reuses `tagexec.static_scan.classify_vendor_url()` (the same
+provider registry `scan-tags` and `perf/scripts.py` already match
 against) instead of a second, divergent set of analytics-endpoint patterns
 -- one vendor list for the whole codebase.
 """
@@ -49,7 +49,7 @@ def sniff_page(
     wait_ms: int = 500,
 ) -> SniffResult:
     """Loads `url`, classifies every outgoing network request against the
-    shared vendor-signature list, and reads `window.dataLayer` (present or
+    shared provider registry, and reads `window.dataLayer` (present or
     not, and its current contents when it is) via `page.evaluate` -- both
     real runtime observations, not static-source guesses.
     """
