@@ -19,6 +19,7 @@ import uuid
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
+from pytagmanager.observability.analytics_requests import carries_delivered_hit
 from pytagmanager.observability.events import TrackingEvent
 
 if TYPE_CHECKING:
@@ -57,6 +58,11 @@ class TrackingJourney:
     diagnosis: Diagnosis | None = None
 
     def stage_present(self, stage: str) -> bool:
+        """Whether the journey reached `stage`. The network stage needs a
+        delivered analytics hit: loading gtm.js, or a request that was
+        blocked or failed, does not count."""
+        if stage == "network":
+            return any(carries_delivered_hit(o) for o in self.events_of_type("network_request"))
         return any(_STAGE_BY_EVENT_TYPE.get(o.event_type) == stage for o in self.observations)
 
     @property

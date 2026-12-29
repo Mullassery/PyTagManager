@@ -16,6 +16,10 @@ pytagmanager = "pytagmanager.cli:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=7.0", "pytest-cov>=4.0"]
+# Tracking-data accuracy checks (`pytagmanager.datacheck`, `crawl --render
+# --data-check-model`). Needs the QuillSift release with extract_html and
+# extraction caching.
+quillsift = ["quillsift>=0.5"]
 diagnostics = [
     "playwright>=1.40",
     "pyyaml>=6.0",

@@ -23,6 +23,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from pytagmanager.diagnostics.trace import InteractionTrace, InteractionTraceStep
+from pytagmanager.observability.analytics_requests import request_hits
 from pytagmanager.tagexec.static_scan import StaticScanResult
 
 CANDIDATE_MULTIPLE_GTM_CONTAINERS = "multiple_gtm_containers"
@@ -137,11 +138,18 @@ def find_runtime_duplicate_evidence(
     trace: InteractionTrace,
 ) -> RuntimeDuplicateEvidence | None:
     """Evidence of duplicate analytics traffic for one interaction: more
-    than one network_request step in its trace. `payload_similarity`
+    than one request carrying the same GA4 event in its trace (different
+    events are not duplicates, and loading gtm.js sends none). `payload_similarity`
     compares the first two such requests' query parameters -- a proxy for
     "these two requests carry the same business data," not proof the
     requests are byte-identical."""
-    network_steps = [s for s in trace.steps if s.event_type == "network_request"]
+    by_event: dict[str, list[InteractionTraceStep]] = {}
+    for step in trace.steps:
+        if step.event_type != "network_request" or not isinstance(step.payload, dict):
+            continue
+        for name in {hit["event"] for hit in request_hits(step)}:
+            by_event.setdefault(name, []).append(step)
+    network_steps = max(by_event.values(), key=len, default=[])
     if len(network_steps) < 2:
         return None
     similarity = _payload_similarity(

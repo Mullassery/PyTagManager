@@ -9,6 +9,7 @@ comparison of `snapshot.py`'s dataclasses; no crawling or I/O happens here.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from pytagmanager.version_control.snapshot import (
     CrawlSnapshot,
@@ -16,6 +17,9 @@ from pytagmanager.version_control.snapshot import (
     SnapshotPage,
     SnapshotRecommendation,
 )
+
+if TYPE_CHECKING:
+    from pytagmanager.version_control.page_states import PageStates
 
 # Node fields compared to decide whether a same-identity element "changed"
 # (text/attribute edits) rather than being added/removed outright.
@@ -72,6 +76,14 @@ class CrawlDiff:
     removed_pages: list[str] = field(default_factory=list)
     changed_pages: list[PageDiff] = field(default_factory=list)
     unchanged_page_count: int = 0
+    # Filled only when `diff_snapshots(..., page_states=...)` was given a
+    # MudFish snapshot comparison: URL -> report phrase for every added,
+    # removed or changed page whose HTTP-level state is known.
+    page_states: dict[str, str] = field(default_factory=dict)
+    # Whether both compared audits reached every page (False when one was
+    # capped, so a missing page may simply not have been reached). None
+    # without page states.
+    both_audits_complete: bool | None = None
 
 
 def _diff_page(old_page: SnapshotPage, new_page: SnapshotPage) -> PageDiff:
@@ -107,13 +119,23 @@ def _diff_page(old_page: SnapshotPage, new_page: SnapshotPage) -> PageDiff:
     )
 
 
-def diff_snapshots(old: CrawlSnapshot, new: CrawlSnapshot) -> CrawlDiff:
+def diff_snapshots(
+    old: CrawlSnapshot,
+    new: CrawlSnapshot,
+    *,
+    page_states: PageStates | None = None,
+) -> CrawlDiff:
     """Compare two `CrawlSnapshot`s and report added/removed pages plus,
     for every page present in both, added/removed/changed DOM elements and
     tracking recommendations. Pages are matched by URL; elements within a
     page are matched by `SnapshotNode.identity_key`
     (stable_selector-preferred); recommendations by
     `SnapshotRecommendation.identity_key` (event_name + selector).
+
+    `page_states` (from `page_states.load_page_states()` on the snapshot
+    store both crawls were recorded in) adds what happened to each added,
+    removed or changed page at the HTTP level, e.g. that a removed page
+    now returns 404 rather than being blocked or simply not reached.
     """
     old_pages = {p.url: p for p in old.pages}
     new_pages = {p.url: p for p in new.pages}
@@ -130,6 +152,13 @@ def diff_snapshots(old: CrawlSnapshot, new: CrawlSnapshot) -> CrawlDiff:
         else:
             unchanged_count += 1
 
+    states: dict[str, str] = {}
+    if page_states is not None:
+        for url in [*added_pages, *removed_pages, *(p.url for p in changed_pages)]:
+            label = page_states.label(url)
+            if label is not None:
+                states[url] = label
+
     return CrawlDiff(
         old_root_url=old.root_url,
         new_root_url=new.root_url,
@@ -137,6 +166,8 @@ def diff_snapshots(old: CrawlSnapshot, new: CrawlSnapshot) -> CrawlDiff:
         removed_pages=removed_pages,
         changed_pages=changed_pages,
         unchanged_page_count=unchanged_count,
+        page_states=states,
+        both_audits_complete=None if page_states is None else page_states.both_complete,
     )
 
 
@@ -145,18 +176,28 @@ def format_diff_report(diff: CrawlDiff) -> str:
     `pytagmanager diff` CLI command)."""
     lines = [f"Crawl diff: {diff.old_root_url} -> {diff.new_root_url}"]
 
+    def state(url: str) -> str:
+        label = diff.page_states.get(url)
+        return f" ({label})" if label else ""
+
+    if diff.both_audits_complete is False:
+        lines.append(
+            "Note: one of the audits was capped, so a page missing from it may "
+            "simply not have been reached."
+        )
+
     if diff.added_pages:
         lines.append(f"\nAdded pages ({len(diff.added_pages)}):")
-        lines.extend(f"  + {url}" for url in diff.added_pages)
+        lines.extend(f"  + {url}{state(url)}" for url in diff.added_pages)
 
     if diff.removed_pages:
         lines.append(f"\nRemoved pages ({len(diff.removed_pages)}):")
-        lines.extend(f"  - {url}" for url in diff.removed_pages)
+        lines.extend(f"  - {url}{state(url)}" for url in diff.removed_pages)
 
     if diff.changed_pages:
         lines.append(f"\nChanged pages ({len(diff.changed_pages)}):")
         for page_diff in diff.changed_pages:
-            lines.append(f"  ~ {page_diff.url}")
+            lines.append(f"  ~ {page_diff.url}{state(page_diff.url)}")
             for node in page_diff.added_elements:
                 lines.append(f"      + element {node.identity_key} (<{node.tag}>)")
             for node in page_diff.removed_elements:

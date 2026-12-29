@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+import os
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,6 +16,9 @@ def crawl_site(
     rate_limit: float | None = None,
     headers: list[tuple[str, str]] | None = None,
     browser_mode: str = "off",
+    *,
+    snapshot_store: str | os.PathLike[str] | None = None,
+    revalidate: bool = True,
 ) -> list[_core.Page]:
     """Crawl a site starting at `url`, returning one Page (URL, status,
     semantic DOM graph, structured `crawl_status`, and -- only when that
@@ -45,6 +49,19 @@ def crawl_site(
     basic network requests, but doesn't do console-log capture,
     screenshots, or interaction simulation. Use `--render` /
     `crawl_site_rendered()` when those are needed.
+
+    `snapshot_store` (a directory; off by default) records the crawl in
+    MudFish's snapshot format: every page reached, including robots-blocked
+    and failed ones, with content hashes and stored bodies. With it,
+    `revalidate` (default on) asks the server whether each stored page
+    changed, so unchanged pages come back as `304` and are not downloaded
+    again (`page.revalidated`). Their semantic graph is rebuilt from the
+    stored body, so the analysis is identical. Browser renders are never
+    reused: tags fire from scripts loaded from elsewhere (the GTM
+    container), which can change while the page does not. Compare two
+    recorded audits with `version_control.page_states.load_page_states()`,
+    or with MudFish (`mudfish diff --store DIR`) and QuillSift
+    (`extract_changed`) directly.
     """
     return _core.crawl(
         url,
@@ -54,6 +71,8 @@ def crawl_site(
         rate_limit_per_sec=rate_limit,
         headers=headers or [],
         browser_mode=browser_mode,
+        snapshot_store=None if snapshot_store is None else os.fspath(snapshot_store),
+        revalidate=revalidate,
     )
 
 
@@ -73,6 +92,10 @@ class RenderedPage:
     screenshots: object | None = None
     sniff: object | None = None
     interactions: tuple[object, ...] = ()
+    # With `data_check=`: a `datacheck.DataCheckResult`, or the error text
+    # when the check failed for this page.
+    data_check: object | None = None
+    data_check_error: str | None = None
 
 
 def crawl_site_rendered(
@@ -89,6 +112,9 @@ def crawl_site_rendered(
     sniff_analytics: bool = False,
     simulate_interactions: bool = False,
     interaction_top_n: int = 5,
+    snapshot_store: str | os.PathLike[str] | None = None,
+    revalidate: bool = True,
+    data_check: Mapping[str, object] | None = None,
 ) -> list[RenderedPage]:
     """Render-mode crawl (docs/ROADMAP.md Phase 1): uses the real Rust
     crawler purely for URL discovery (fast, robots/sitemap-aware -- exactly
@@ -110,6 +136,18 @@ def crawl_site_rendered(
     independently optional -- set none of them and this is just a rendered
     re-crawl; each one adds one more real browser pass per page when
     enabled, so cost scales with what's actually requested.
+
+    `snapshot_store`/`revalidate` apply to the discovery crawl, as for
+    `crawl_site()`: the store records each page's HTTP response, and
+    unchanged pages are revalidated rather than downloaded again. Every
+    page is still rendered.
+
+    `data_check` (optional; needs `pytagmanager[quillsift]`) checks each
+    page's tracked values against the values it shows: a dict of
+    `datacheck.check_page_data()` keyword arguments, at least `model`
+    (e.g. `{"model": "llama3.1", "provider": "ollama", "base_url":
+    "http://localhost:11434", "allow_private": True, "cache": "./checks"}`).
+    It turns on `sniff_analytics`, which reads the dataLayer.
     """
     from pytagmanager.recommend.heuristics import recommend_for_graph
     from pytagmanager.runtime.interactions import (
@@ -119,6 +157,14 @@ def crawl_site_rendered(
     from pytagmanager.runtime.screenshots import capture_page_screenshots
     from pytagmanager.runtime.sniffer import sniff_page
 
+    if data_check is not None:
+        from pytagmanager.datacheck import _quillsift, check_page_data
+
+        _quillsift()  # fail before crawling when QuillSift is missing
+        if "model" not in data_check:
+            raise ValueError("data_check needs a `model`")
+        sniff_analytics = True
+
     discovered = crawl_site(
         start_url,
         max_pages=max_pages,
@@ -126,6 +172,8 @@ def crawl_site_rendered(
         respect_robots=respect_robots,
         rate_limit=rate_limit,
         headers=headers,
+        snapshot_store=snapshot_store,
+        revalidate=revalidate,
     )
 
     rendered_pages: list[RenderedPage] = []
@@ -158,6 +206,14 @@ def crawl_site_rendered(
                     browser_name=browser_name,
                 )
 
+        checked = None
+        check_error = None
+        if data_check is not None and sniff is not None:
+            try:
+                checked = check_page_data(result.html, result.url, sniff.data_layer, **data_check)
+            except Exception as exc:  # one page's failure must not stop the audit
+                check_error = f"{type(exc).__name__}: {exc}"
+
         rendered_pages.append(
             RenderedPage(
                 url=result.url,
@@ -168,6 +224,8 @@ def crawl_site_rendered(
                 screenshots=screenshots,
                 sniff=sniff,
                 interactions=interactions,
+                data_check=checked,
+                data_check_error=check_error,
             )
         )
 

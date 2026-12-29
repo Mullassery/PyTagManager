@@ -213,3 +213,16 @@ def test_no_static_candidates_produces_no_findings_even_with_runtime_evidence():
         ]
     )
     assert analyze_duplicates(scan, [trace]) == []
+
+
+def test_different_events_and_loaders_are_not_duplicate_evidence():
+    collect = "https://www.google-analytics.com/g/collect"
+    trace = _trace(
+        [
+            _network_step("https://www.googletagmanager.com/gtm.js?id=GTM-A", {"id": "GTM-A"}),
+            _network_step("https://www.googletagmanager.com/gtm.js?id=GTM-B", {"id": "GTM-B"}),
+            _network_step(collect, {"en": "add_to_cart"}),
+            _network_step(collect, {"en": "select_item"}),
+        ]
+    )
+    assert find_runtime_duplicate_evidence(trace) is None

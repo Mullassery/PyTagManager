@@ -46,6 +46,7 @@ EVENT_TYPES = frozenset(
         "gtm_event",
         "tag_execution",
         "network_request",
+        "vendor_request",
         "route_change",
         "js_error",
         "consent_change",
